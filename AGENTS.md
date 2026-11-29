@@ -88,7 +88,8 @@ i686 fixture (see `memdiver-call-tests/tests/wine32.rs`):
 ```sh
 cargo build -p memdiver-call-tests --target i686-pc-windows-gnu --bin memdiver-call-fixture
 WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
-    cargo test -p memdiver-call-tests --features wine32-tests --test wine32
+    cargo test -p memdiver-call-tests --features wine32-tests --test wine32 \
+    -- --test-threads=1
 ```
 
 Wine proves the mechanism; it does not enforce Control Flow Guard or CET, so

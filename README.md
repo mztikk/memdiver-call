@@ -66,7 +66,8 @@ MinGW, and a prebuilt i686 fixture:
 cargo build -p memdiver-call-tests --target i686-pc-windows-gnu \
     --bin memdiver-call-fixture
 WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
-    cargo test -p memdiver-call-tests --features wine32-tests --test wine32
+    cargo test -p memdiver-call-tests --features wine32-tests --test wine32 \
+    -- --test-threads=1
 ```
 
 Native Windows CI runs the same Windows tests on `x86_64-pc-windows-msvc` and
@@ -89,7 +90,8 @@ cargo package --list -p memdiver-call-sys
 
 # Optional, after building the i686 fixture (see above):
 WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
-    cargo test -p memdiver-call-tests --features wine32-tests --test wine32
+    cargo test -p memdiver-call-tests --features wine32-tests --test wine32 \
+    -- --test-threads=1
 ```
 
 ## Documentation

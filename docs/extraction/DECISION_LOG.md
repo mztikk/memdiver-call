@@ -62,3 +62,20 @@ point for fixture location), which makes all 13 tests pass; no harness code is
 changed here. The harness lookup deserves a small dedicated fix (prefer the
 override, then the parent-layout walk with the per-unit layout handled) in a
 separate reviewed commit; owner follow-up.
+
+## DL-004 — HijackThread is i686-only in memdiver-inject (task `inj-i1-design`, review MAJOR 1 context)
+
+Scope decision recorded with the I1 design review's required fixes.
+
+The source's hijack execution is i686-only (`CONTEXT_CONTROL_X86`, a 32-bit
+push/call/popad trampoline), and the task skill itself describes it as "thread
+hijack with a generated i686 trampoline". The library keeps `HijackThread` as
+an i686-only execution method: on x86_64 targets `Injector::inject` rejects it
+with `Unsupported` before touching the target. The I4 matrix is therefore:
+both execution methods on `i686-pc-windows-gnu`; `RemoteThread` (plus the
+documented `HijackThread` rejection) on `x86_64-pc-windows-gnu`. An x64
+hijack would be a new mechanism, not a port; it needs an owner decision before
+anyone builds it. Related: x64 address-width re-expressions (report module
+base as `u64`, full-width import base comparison) are specified in
+`docs/inject-design.md` sections 3-4; they strengthen, never weaken, the
+i386 behaviour preserved exactly per `reports/inj-i1-design/parity.md`.

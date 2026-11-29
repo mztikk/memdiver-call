@@ -9,8 +9,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Upgrade the `memdiver` dependency from 0.3 to 0.4.0. The backend uses only the
-  stable `Process`, `Address`, and `RegionMap` facade; no source changes were
-  needed, and the public `memdiver-call-sys` API is unchanged.
+  stable `Process`, `Address`, and `RegionMap` facade and its own declared
+  surface is unchanged, but public signatures carry `memdiver` types
+  (`&Process` parameters), so consumers must also move to `memdiver` 0.4; the
+  crate is not drop-in alongside `memdiver` 0.3.
 
 ## [0.3.0] - 2026-11-09
 
