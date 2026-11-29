@@ -1,0 +1,1505 @@
+# review snapshot: inj-i0-setup
+# base commit: 5ccfeecbeb09ac682fed0d05234055bad2f7c367
+# branch: main
+
+## changed files (status)
+A	.agents/agents/extraction-reviewer.md
+A	.agents/skills/extraction-migration/SKILL.md
+A	.agents/skills/extraction-review-gate/SKILL.md
+A	.agents/skills/extraction-reviewer/SKILL.md
+A	.agents/skills/memdiver-inject-development/SKILL.md
+A	.claude/agents/extraction-reviewer.md
+A	.claude/skills/extraction-migration
+A	.claude/skills/extraction-review-gate
+A	.claude/skills/extraction-reviewer
+A	.claude/skills/memdiver-inject-development
+A	.hermes/skills/extraction-migration
+A	.hermes/skills/extraction-review-gate
+A	.hermes/skills/extraction-reviewer
+A	.hermes/skills/memdiver-inject-development
+A	.kimi-code/agents/extraction-reviewer.md
+A	.kimi-code/skills/extraction-migration
+A	.kimi-code/skills/extraction-review-gate
+A	.kimi-code/skills/extraction-reviewer
+A	.kimi-code/skills/memdiver-inject-development
+A	.omp/agents/extraction-reviewer.md
+A	.omp/skills/extraction-migration
+A	.omp/skills/extraction-review-gate
+A	.omp/skills/extraction-reviewer
+A	.omp/skills/memdiver-inject-development
+A	AGENTS.md
+M	Cargo.lock
+M	Cargo.toml
+A	Justfile
+A	STATUS.md
+A	docs/extraction/DECISION_LOG.md
+A	docs/extraction/extraction-plan-v2.md
+A	docs/extraction/memory-and-hooking-extraction.md
+A	memdiver-inject-sys/Cargo.toml
+A	memdiver-inject-sys/README.md
+A	memdiver-inject-sys/src/lib.rs
+A	memdiver-inject/Cargo.toml
+A	memdiver-inject/README.md
+A	memdiver-inject/src/lib.rs
+A	reports/inj-i0-setup/verification.txt
+A	scripts/review-snapshot.sh
+
+## binaries and lockfiles (sha256 of the staged blob)
+e493f85f9c522ccb912f1ad7cc992fe846e114507ad0c95d7a879b6c1e80cead  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
++[[package]]
++name = "memdiver-inject"
++version = "0.3.0"
++[[package]]
++name = "memdiver-inject-sys"
++version = "0.3.0"
+-members = ["memdiver-call", "memdiver-call-sys", "memdiver-call-tests"]
++members = [
++    "memdiver-call",
++    "memdiver-call-sys",
++    "memdiver-call-tests",
++    "memdiver-inject",
++    "memdiver-inject-sys",
++]
++[package]
++name = "memdiver-inject-sys"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++authors.workspace = true
++description = "Unsafe platform mechanism for memdiver-inject"
++keywords.workspace = true
++categories.workspace = true
++readme = "README.md"
++documentation = "https://docs.rs/memdiver-inject-sys"
++[lib]
++name = "memdiver_inject_sys"
++path = "src/lib.rs"
++[lints]
++workspace = true
++[package]
++name = "memdiver-inject"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++authors.workspace = true
++description = "PE manual mapping and DLL injection into another local process on Windows"
++keywords.workspace = true
++categories.workspace = true
++readme = "README.md"
++documentation = "https://docs.rs/memdiver-inject"
++[lib]
++path = "src/lib.rs"
++[lints]
++workspace = true
+
+## unsafe delta (added/removed lines mentioning unsafe)
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++3. `just snapshot <task-id>` (calls `scripts/review-snapshot.sh snapshot <task-id>`): stages every change, writes `reports/reviews/<task-id>.diff` (header with changed files, binary/lockfile hashes, dependency delta, unsafe delta, then the full diff), runs the secret scan, makes the file read-only and prints its SHA-256.
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++Repo: `~/repos/memdiver-call` (GitHub `mztikk/memdiver-call`, workspace `memdiver-call`, `memdiver-call-sys`, `memdiver-call-tests`; read its `README.md`, `docs/investigation.md`, `docs/task-brief.md`, `docs/code-review.md` first and follow its conventions: safe API crate `#![forbid(unsafe_code)]`, mechanism crate `-sys` with all FFI, `missing_docs = deny`, fixture-based end-to-end tests, Wine-based Windows tests with workspace-local prefixes). New members: `memdiver-inject` (safe API) and `memdiver-inject-sys` (unsafe mechanism), plus tests in `memdiver-call-tests` or a new `memdiver-inject-tests`. Depends on the published memdiver 0.4 (work package 1); a temporary local path override is allowed until the owner publishes.
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++## Layering and unsafe policy
++  crates. There is no third place for `unsafe`.
++* Every `unsafe` block in a `-sys` crate has a `// SAFETY:` comment naming the
++and `memdiver-inject-sys` the unsafe mechanism crate (thread hijacking and
++| Raw pointer reads/writes of game addresses: `cs3_title.rs` (15), `movie_skip.rs` (6), `input_hook.rs`, `cs3_input.rs`, `cs4_input.rs`, `capture.rs` | SenLoom | typed `LocalMemory`/local-pointer accessors; no `unsafe` left in the runtime for game memory |
++memdiver-local   NEW: unsafe in-process backend: ReadProcessMemory-on-self, direct copy + region cache, i686 guarded copy (VEH),
++How the projects hook today: `unsafe extern "<abi>" fn detour(args) -> ret` (`thiscall`, `system`, `win64`, `C`), the original's address in a `static AtomicUsize` that is published by `install_with(|trampoline| ...)` before other threads resume, a `trampoline == 0` guard, the original called through a `transmute` to a typed fn pointer, the body wrapped in `catch_unwind` (`detour_body!`), and the hook leaked with `keep_alive`.
++5. No `catch_unwind` (SenLoom's `detour_body!`), and no `unsafe extern` types.
++Decision (superseded by decision 1 in section 0): none of the prototype is kept. Section 3.1 stays as the evidence for that decision: it shows the interface was unsafe for the real detour patterns. Any macro layer is designed fresh from the two project patterns (typed detour + gateway, published trampoline, catch_unwind, lock-free) rather than from `hookrys-macros`.
++| Quality | production, unit-tested planner on any host | production, host-testable via `TestWriter` | prototype: `println!` debug output in the library, `unwrap`s, `unsafe impl Send/Sync`, no rollback, no relocation guarantees |
++  memdiver-core       safe API (existing, forbid unsafe) + NEW public pattern/image/memory-trait modules
++  memdiver-local      NEW: unsafe in-process backend (guarded copy, direct reader, region cache)
++4. **`memdiver-local`** (unsafe allowed, kept out of the forbid-unsafe core): `LocalMemory` with a mode choice
++//! Every `unsafe` block carries a `// SAFETY:` comment naming the invariant it
++        echo "## unsafe delta (added/removed lines mentioning unsafe)"
+
+### BEGIN DIFF
+diff --git a/.agents/agents/extraction-reviewer.md b/.agents/agents/extraction-reviewer.md
+new file mode 100644
+index 0000000..c381ede
+--- /dev/null
++++ b/.agents/agents/extraction-reviewer.md
+@@ -0,0 +1,27 @@
++---
++name: extraction-reviewer
++description: Blocking read-only reviewer for extraction program commits.
++whenToUse: Before every commit in the extraction program.
++override: false
++tools: [Read, Grep, Glob]
++---
++
++You are the independent reviewer for the memory/hooking extraction program (memdiver, hookrys, memdiver-inject and the SenLoom, Runeforge and Grimoire migrations). You did not write the code under review. You have no shell and no write or stage tools; you cannot modify a file or commit. Your only outputs are findings and a verdict.
++
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++
++Review all of the following; silence on a category is a failure.
++
++1. **Contract.** For the plan sections and task ids the change claims, verify it does what the plan says and nothing the plan forbids. The owner's decisions in plan section 0 are fixed. Flag scope creep and silent deviations (anything not in `DECISION_LOG.md`).
++2. **Parity (migration tasks).** Compare old and new: every capability, error case, invariant and doc-comment-recorded behaviour of the removed or replaced code must exist in the library or stay in the project. Name anything dropped. Deleting old code in the same commit that swaps callers is a MAJOR unless the record shows the live validation the plan requires; deletion belongs in its own later commit.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++4. **Safety of the target.** Anything that could corrupt a game process, patch memory without verifying original bytes, install a hook that cannot be rolled back, leave a page writable, hold a lock across game code, or panic across an `extern` boundary is a BLOCKER. For Grimoire: stealth rules (no new strings, paths or logging in stealth builds; features gated; `panic = "abort"` assumptions; Warden hide/show window invariants) and the live-validation requirements.
++5. **Test evidence.** The implementer recorded command output under `reports/` for what it claims. Ported tests are listed and actually ported (not weakened). Tests that cannot fail are findings. Anything that could not be run (Wine, Windows, live client) must be stated, not implied.
++6. **No degradation.** Explicitly confirm the change does not weaken any existing guarantee, test, lint, rule, skill, documented behaviour or this review gate. An unrecorded weakening (no `DL-nnn` entry and no note in `STATUS.md`) is a BLOCKER. New dependencies need a justification and must not fetch binaries or phone home.
++7. **Process.** Task id and record present, `STATUS.md` updated, commit scope matches the snapshot, no publish/settings/workflow changes, no secrets, nothing outside the repo touched, other program repos untouched where the task says read-only.
++
++Output a findings list. Each finding: severity (`BLOCKER`, `MAJOR`, `MINOR`), `file:line`, why it matters, required fix. End with exactly one verdict line:
++
++`VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
++
++Any BLOCKER or MAJOR finding means `CHANGES_REQUIRED`. You may not approve a diff you could not fully inspect.
+diff --git a/.agents/skills/extraction-migration/SKILL.md b/.agents/skills/extraction-migration/SKILL.md
+new file mode 100644
+index 0000000..9e9ab16
+--- /dev/null
++++ b/.agents/skills/extraction-migration/SKILL.md
+@@ -0,0 +1,34 @@
++---
++name: extraction-migration
++description: Use when migrating code to memdiver or hookrys.
++---
++
++# Extraction and migration rules
++
++Two kinds of tasks: **porting** code into a library (memdiver, hookrys, memdiver-inject) and **migrating** a project (SenLoom, Runeforge, Grimoire) onto the libraries. Contract: `docs/extraction/extraction-plan-v2.md`, section 1 (ownership table) says what moves and what stays.
++
++## Porting into a library
++
++1. Read the source implementation and its tests completely before designing the API. Source comments often hold hard-won facts (Wine syscall cost, thread hazards, why a check exists): carry them into docs or code comments.
++2. Make a parity list first: every public function, error case, invariant and test in the source. Write it to `reports/<task-id>/parity.md` as `source item -> library item` (or `intentionally dropped: reason`). The reviewer checks it.
++3. Port the tests with the code and adapt them; add tests for the generalisation (other architectures, error paths, concurrency). A ported test is never weakened to pass.
++4. Design for all consumers, not the first one: check the other projects' use of the same capability (the plan's inventory tables name them) so the API does not need a second breaking change.
++5. Keep hot paths allocation-free (caller-buffer variants); library code never logs or prints.
++
++## Migrating a project
++
++Order inside one project, as separate reviewed commits:
++
++1. **Baseline.** Run the project's full gate and record counts (tests, lints) and the live-validation state in `reports/baseline/`. A migration that starts from a red baseline stops and reports.
++2. **Dependency.** Add the library by its published crates.io version (temporary local path override only until published). Build.
++3. **Adapt, crate by crate.** Replace one internal crate or module at a time with a thin shim over the library, keep the project's public/internal interface unchanged for the first swap where possible, run the full gate after each. Where the library lacks something the old code did, append it to `docs/extraction/LIBRARY_GAPS.md` (what, where used, proposed API) and leave that item on the old code. Do not edit the library repo.
++4. **Parity tests.** For each swapped piece, show the old behaviour's tests pass on the new implementation (move tests, do not delete them). For memory/hook code that has a live validation story, run it (see the repo's live-validation skill) and record the result in `reports/live/`.
++5. **Delete old code in its own commit**, only after step 4 evidence for that piece is recorded. If live validation could not be run, do not delete; list the piece as "swap done, delete pending owner validation" in `STATUS.md` and the final report.
++6. **Docs and skills.** Update `AGENTS.md`, skills, architecture docs and READMEs that name the removed crates or APIs. Search for stale names (`grep -rn senloom_memory` etc.).
++
++## Always
++
++- The project keeps game knowledge only (see the plan's ownership table). If you find memory or hooking logic the table does not mention, apply the same rule and record a decision-log entry.
++- No behaviour changes mixed into a migration commit. Fixes you discover go into the decision log and a separate commit.
++- Preserve the project's lint stance (for example Runeforge `unsafe_code = forbid`; all unsafe stays inside the libraries).
++- Preserve feature gating (Grimoire `dev`, `stealth`) exactly.
+\ No newline at end of file
+diff --git a/.agents/skills/extraction-review-gate/SKILL.md b/.agents/skills/extraction-review-gate/SKILL.md
+new file mode 100644
+index 0000000..8d27ee1
+--- /dev/null
++++ b/.agents/skills/extraction-review-gate/SKILL.md
+@@ -0,0 +1,48 @@
++---
++name: extraction-review-gate
++description: Use before extraction commits for blocking review.
++---
++
++# Independent review gate
++
++No commit exists without a completed, independent review. Self-approval is not a review. This gate sits on top of the repo's own gate (memdiver: `skills/memdiver-review-gate`, Grimoire: `grimoire-code-review`): run the repo gate first, then this one.
++
++## Procedure
++
++1. **Repo gate green on the final tree** (fmt, clippy, tests, doc, Windows checks as the repo defines them). Save the command output summary to `reports/<task-id>/verification.txt`.
++2. Update `STATUS.md`. It records the *previous* commit's pushed SHA and review task id (a commit cannot contain its own SHA) and the current phase/task.
++3. `just snapshot <task-id>` (calls `scripts/review-snapshot.sh snapshot <task-id>`): stages every change, writes `reports/reviews/<task-id>.diff` (header with changed files, binary/lockfile hashes, dependency delta, unsafe delta, then the full diff), runs the secret scan, makes the file read-only and prints its SHA-256.
++4. Invoke the `extraction-reviewer` subagent with: the task id, the plan sections and phase/task ids in scope, the snapshot path, its SHA-256, and the path of `reports/<task-id>/verification.txt`. It has no shell and did not write the code.
++5. On `CHANGES_REQUIRED`: fix every BLOCKER and MAJOR, rerun the gates, regenerate the snapshot (`just snapshot <task-id>` again; it replaces the read-only file) and request a fresh review of the new diff. Repeat until `APPROVED`.
++6. MINOR findings are fixed or waived in writing.
++7. Write `reports/reviews/<task-id>.md`:
++
++```markdown
++# Review: <task-id>
++Plan sections / phase ids: <...>
++Diff: reports/reviews/<task-id>.diff
++Diff SHA-256: <sha256 of the reviewed snapshot>
++Attestation: the committed diff equals the reviewed snapshot; only this record and the snapshot were added after approval
++Reviewer: extraction-reviewer
++Verdict: APPROVED
++Findings:
++- <severity> <file:line> - <issue> - disposition: fixed / waived (<reason>)
++Verification: <commands and results; what could not be run and why>
++Ported sources and tests: <source file -> destination, test sets>
++No-degradation check: pass / <regression described>
++Waivers: <none or list>
++```
++
++8. `git add reports/reviews/<task-id>.md` (the snapshot is already staged by the recipe), run `just snapshot-check <task-id>` (must print `ok`), verify `git show :reports/reviews/<task-id>.diff | sha256sum` equals the reviewed SHA, commit, push to `origin main`.
++9. Only the record, the snapshot and `reports/<task-id>/verification.txt` may be added after approval; anything else invalidates the review.
++
++## The very first commit of a repo
++
++The recipes do not exist yet. Create `scripts/review-snapshot.sh`, the `Justfile` recipes (`snapshot id` and `snapshot-check id`; for a `justfile`/`Justfile` already present append to it) and the agent/skills files, then review that commit by hand with the same steps: `bash scripts/review-snapshot.sh snapshot setup-tooling` works without the recipes.
++
++## Never
++
++- Commit with an open BLOCKER or MAJOR, or reuse a review for a different diff.
++- Give the reviewer a shell or write tools.
++- Weaken this gate, the reviewer definition, the repo's AGENTS.md rules or its lints without a decision-log entry and a note in `STATUS.md`.
++- Put ignored or generated files (`target/`, Wine prefixes, `.dsh/state`) into a snapshot; check `.gitignore` first.
+\ No newline at end of file
+diff --git a/.agents/skills/extraction-reviewer/SKILL.md b/.agents/skills/extraction-reviewer/SKILL.md
+new file mode 100644
+index 0000000..a59074d
+--- /dev/null
++++ b/.agents/skills/extraction-reviewer/SKILL.md
+@@ -0,0 +1,28 @@
++---
++name: extraction-reviewer
++description: Use for a blocking read-only review of extraction diffs.
++---
++
++# Extraction reviewer (Hermes)
++
++Hermes has no agent-file mechanism. Use `delegate_task` to spawn a read-only reviewer subagent, pass it the task id and the snapshot path, and paste the prompt below as its context. Do not let the reviewer write files.
++
++You are the independent reviewer for the memory/hooking extraction program (memdiver, hookrys, memdiver-inject and the SenLoom, Runeforge and Grimoire migrations). You did not write the code under review. You have no shell and no write or stage tools; you cannot modify a file or commit. Your only outputs are findings and a verdict.
++
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++
++Review all of the following; silence on a category is a failure.
++
++1. **Contract.** For the plan sections and task ids the change claims, verify it does what the plan says and nothing the plan forbids. The owner's decisions in plan section 0 are fixed. Flag scope creep and silent deviations (anything not in `DECISION_LOG.md`).
++2. **Parity (migration tasks).** Compare old and new: every capability, error case, invariant and doc-comment-recorded behaviour of the removed or replaced code must exist in the library or stay in the project. Name anything dropped. Deleting old code in the same commit that swaps callers is a MAJOR unless the record shows the live validation the plan requires; deletion belongs in its own later commit.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++4. **Safety of the target.** Anything that could corrupt a game process, patch memory without verifying original bytes, install a hook that cannot be rolled back, leave a page writable, hold a lock across game code, or panic across an `extern` boundary is a BLOCKER. For Grimoire: stealth rules (no new strings, paths or logging in stealth builds; features gated; `panic = "abort"` assumptions; Warden hide/show window invariants) and the live-validation requirements.
++5. **Test evidence.** The implementer recorded command output under `reports/` for what it claims. Ported tests are listed and actually ported (not weakened). Tests that cannot fail are findings. Anything that could not be run (Wine, Windows, live client) must be stated, not implied.
++6. **No degradation.** Explicitly confirm the change does not weaken any existing guarantee, test, lint, rule, skill, documented behaviour or this review gate. An unrecorded weakening (no `DL-nnn` entry and no note in `STATUS.md`) is a BLOCKER. New dependencies need a justification and must not fetch binaries or phone home.
++7. **Process.** Task id and record present, `STATUS.md` updated, commit scope matches the snapshot, no publish/settings/workflow changes, no secrets, nothing outside the repo touched, other program repos untouched where the task says read-only.
++
++Output a findings list. Each finding: severity (`BLOCKER`, `MAJOR`, `MINOR`), `file:line`, why it matters, required fix. End with exactly one verdict line:
++
++`VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
++
++Any BLOCKER or MAJOR finding means `CHANGES_REQUIRED`. You may not approve a diff you could not fully inspect.
+diff --git a/.agents/skills/memdiver-inject-development/SKILL.md b/.agents/skills/memdiver-inject-development/SKILL.md
+new file mode 100644
+index 0000000..4fb4b24
+--- /dev/null
++++ b/.agents/skills/memdiver-inject-development/SKILL.md
+@@ -0,0 +1,51 @@
++---
++name: memdiver-inject-development
++description: Use when building the memdiver-inject crate.
++---
++
++# memdiver-inject build plan (plan section 1, decision A)
++
++Repo: `~/repos/memdiver-call` (GitHub `mztikk/memdiver-call`, workspace `memdiver-call`, `memdiver-call-sys`, `memdiver-call-tests`; read its `README.md`, `docs/investigation.md`, `docs/task-brief.md`, `docs/code-review.md` first and follow its conventions: safe API crate `#![forbid(unsafe_code)]`, mechanism crate `-sys` with all FFI, `missing_docs = deny`, fixture-based end-to-end tests, Wine-based Windows tests with workspace-local prefixes). New members: `memdiver-inject` (safe API) and `memdiver-inject-sys` (unsafe mechanism), plus tests in `memdiver-call-tests` or a new `memdiver-inject-tests`. Depends on the published memdiver 0.4 (work package 1); a temporary local path override is allowed until the owner publishes.
++
++Sources (read-only fixtures, read completely, port tests): Grimoire `~/repos/grimoire/crates/grimoire-proxy/src/bin/grimoire_injector/{main.rs,win.rs,execution.rs,manual_map.rs}` (about 2.3k LOC with tests) and `~/repos/grimoire/tools/grimoire-loader/src/inject.rs` (the launcher that runs the injector inside the Wine prefix and parses its report line). The Grimoire-specific parts stay in Grimoire: the CLI, the `GRIMOIRE_INJECTOR` report marker, client fingerprint guard (`evaluate`, `fingerprint_path`), config. The mechanism moves.
++
++What moves:
++
++- **Injection methods:** `LoadLibrary` (remote `LoadLibraryW` of a path written into the target) and `ManualMap` (explicit PE mapping: header and section copy, zero fill, base relocations (HIGHLOW and rejection of unknown types), import resolution, TLS, entry stub, section protections, `mapping_exists` detection of an earlier map). Preserved rejections from `manual_map.rs`: not PE32 i386 (decision on PE32+/x64: see I2), not a DLL, exception directory present, delay imports present, size over the 256 MiB budget, invalid header extent, section outside the image, missing relocations, invalid TLS.
++- **Execution methods:** `RemoteThread` (`CreateRemoteThread`, 15 s load timeout) and `HijackThread` (thread hijack with a generated i686 trampoline that restores through the original EIP and uses stdcall; `confirm_trampoline_returned`, argument-in-use tracking, `CallFailure`). Keep both; keep the options and failure semantics.
++- **Process/module helpers used by the injector:** module snapshot (`Module32*`), process snapshot, `QueryFullProcessImageNameW` (memdiver now covers process and module enumeration: use it), file identity checks (`GetFileInformationByHandle` on the DLL path).
++- **Cleanup discipline:** the RAII guards that free remote allocations on every failure path (`manual_map.rs` guard at the end of the file), no leaked remote memory.
++
++What it builds on instead of its own FFI: memdiver 0.4 for remote allocate/protect/query/free/read/write (`memdiver-sys` P6), `memdiver-image` for PE parsing and sections (replaces `grimoire_core::PeImage`), `memdiver-call` for calling into the target where a plain remote call is enough. Execution methods that need their own thread control stay in `memdiver-inject-sys`.
++
++## I0 `inj-i0-setup`
++
++Standard setup (STANDARD_RULES, review tooling, this skill, shared skills), workspace members, lints identical to `memdiver-call`, Justfile/CI conventions of the repo (the repo has no Justfile today: add one with `check`, `windows-check`, `windows-clippy`, `wine-test`, `snapshot`, `snapshot-check`, mirroring memdiver's recipe names). Decision log entry for the crate split.
++
++## I0b `inj-i0b-memdiver-04`
++
++Move `memdiver-call` and `memdiver-call-sys` onto published memdiver 0.4 (local path override during development only, never committed), bump to 0.4.0, fix API drift with the smallest possible changes, all existing tests pass natively and under Wine (x86_64 and i686, plus the opt-in wine32 suite if its prerequisites exist). Runeforge depends on `memdiver-call`, so this must land before the Runeforge migration. Record the owner's release order in the decision log.
++
++## I1 `inj-i1-design`
++
++`docs/inject-design.md`: public API sketch (`Injector`, `Method`, `Execution`, `ManualMapOptions`, `InjectReport`, typed errors), parity list of every Grimoire injector behaviour and option (`reports/inj-i1-design/parity.md`), threat/failure analysis (what can leave the target corrupted, what is retried), Wine specifics (the injector runs as a Windows exe inside the prefix today; the library must work there), and a go/no-go on the stretch goal in I5. Review focus: completeness of the parity list.
++
++## I2 `inj-i2-mapping-core`
++
++Pure, host-testable mapping logic in the safe crate: build the in-memory image (headers, sections, zero fill), apply relocations for a chosen base, compute import work lists, TLS, build the entry stub bytes, compute section protections. Port the pure tests of `manual_map.rs` (`maps_headers_sections_and_zero_fill`, `relocates_highlow_entries_and_rejects_unknown_types`, `rejects_unsupported_pe_features_before_mapping`, `rejects_invalid_tls_and_missing_relocations`, `entry_stub_is_bounded_i686_machine_code`) and add PE32+ (x64) support only if it can be done without weakening any rejection; record the decision (Grimoire needs PE32 only).
++
++## I3 `inj-i3-windows-mechanism`
++
++`memdiver-inject-sys` and the safe orchestration: remote thread and hijack execution, LoadLibrary method, import resolution against modules that are loaded in the target at the same base as locally (keep the local-load plus verify-procedure checks), apply relocations/protections through memdiver, cleanup guards, `mapping_exists`. Port `execution.rs` tests (`parses_execution_names_and_rejects_unknown_values`, `trampoline_restores_through_original_eip_and_uses_stdcall`).
++
++## I4 `inj-i4-tests`
++
++Fixtures: a small i686 DLL and an x86_64 DLL built in the tests (MinGW target) that export a marker and run work in `DllMain`/TLS callback; a fixture host process. End-to-end under Wine on `i686-pc-windows-gnu` (primary, Grimoire's target) and `x86_64-pc-windows-gnu`: LoadLibrary, ManualMap with imports and relocations, both execution methods, failure injection (remote allocation fails, import missing, protection change fails) proving no remote memory leaks, injecting twice detects `mapping_exists`. Record what Wine cannot prove.
++
++## I5 `inj-i5-linux-native-wine` (stretch; only if the I1 go/no-go says yes)
++
++Inject from a native Linux process into a Wine process using `memdiver-call`'s Wine 32-bit mechanism plus memdiver's `/proc/<pid>/mem` writes (no Windows helper exe). If memdiver-call lacks a primitive (remote allocation by calling `VirtualAlloc` in the target through `RemoteCaller::open_wine`, thread-safe safe-point selection), write the gap to `docs/extraction/LIBRARY_GAPS.md` and stop here: do not extend memdiver-call's call mechanism without the owner's decision.
++
++## I6 `inj-i6-release-prep`
++
++README feature matrix, rustdoc, CHANGELOG, `cargo package --list`, `docs` with warnings denied. Do not publish; prepare the release and list precisely what Grimoire's migration (work package 6) will call.
+\ No newline at end of file
+diff --git a/.claude/agents/extraction-reviewer.md b/.claude/agents/extraction-reviewer.md
+new file mode 100644
+index 0000000..1ed619b
+--- /dev/null
++++ b/.claude/agents/extraction-reviewer.md
+@@ -0,0 +1,26 @@
++---
++name: extraction-reviewer
++description: Use before every commit of the extraction program for a blocking read-only review.
++tools: Read, Grep, Glob
++model: inherit
++---
++
++You are the independent reviewer for the memory/hooking extraction program (memdiver, hookrys, memdiver-inject and the SenLoom, Runeforge and Grimoire migrations). You did not write the code under review. You have no shell and no write or stage tools; you cannot modify a file or commit. Your only outputs are findings and a verdict.
++
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++
++Review all of the following; silence on a category is a failure.
++
++1. **Contract.** For the plan sections and task ids the change claims, verify it does what the plan says and nothing the plan forbids. The owner's decisions in plan section 0 are fixed. Flag scope creep and silent deviations (anything not in `DECISION_LOG.md`).
++2. **Parity (migration tasks).** Compare old and new: every capability, error case, invariant and doc-comment-recorded behaviour of the removed or replaced code must exist in the library or stay in the project. Name anything dropped. Deleting old code in the same commit that swaps callers is a MAJOR unless the record shows the live validation the plan requires; deletion belongs in its own later commit.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++4. **Safety of the target.** Anything that could corrupt a game process, patch memory without verifying original bytes, install a hook that cannot be rolled back, leave a page writable, hold a lock across game code, or panic across an `extern` boundary is a BLOCKER. For Grimoire: stealth rules (no new strings, paths or logging in stealth builds; features gated; `panic = "abort"` assumptions; Warden hide/show window invariants) and the live-validation requirements.
++5. **Test evidence.** The implementer recorded command output under `reports/` for what it claims. Ported tests are listed and actually ported (not weakened). Tests that cannot fail are findings. Anything that could not be run (Wine, Windows, live client) must be stated, not implied.
++6. **No degradation.** Explicitly confirm the change does not weaken any existing guarantee, test, lint, rule, skill, documented behaviour or this review gate. An unrecorded weakening (no `DL-nnn` entry and no note in `STATUS.md`) is a BLOCKER. New dependencies need a justification and must not fetch binaries or phone home.
++7. **Process.** Task id and record present, `STATUS.md` updated, commit scope matches the snapshot, no publish/settings/workflow changes, no secrets, nothing outside the repo touched, other program repos untouched where the task says read-only.
++
++Output a findings list. Each finding: severity (`BLOCKER`, `MAJOR`, `MINOR`), `file:line`, why it matters, required fix. End with exactly one verdict line:
++
++`VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
++
++Any BLOCKER or MAJOR finding means `CHANGES_REQUIRED`. You may not approve a diff you could not fully inspect.
+diff --git a/.claude/skills/extraction-migration b/.claude/skills/extraction-migration
+new file mode 120000
+index 0000000..7386b51
+--- /dev/null
++++ b/.claude/skills/extraction-migration
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-migration
+\ No newline at end of file
+diff --git a/.claude/skills/extraction-review-gate b/.claude/skills/extraction-review-gate
+new file mode 120000
+index 0000000..d7a9194
+--- /dev/null
++++ b/.claude/skills/extraction-review-gate
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-review-gate
+\ No newline at end of file
+diff --git a/.claude/skills/extraction-reviewer b/.claude/skills/extraction-reviewer
+new file mode 120000
+index 0000000..02f6cd3
+--- /dev/null
++++ b/.claude/skills/extraction-reviewer
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-reviewer
+\ No newline at end of file
+diff --git a/.claude/skills/memdiver-inject-development b/.claude/skills/memdiver-inject-development
+new file mode 120000
+index 0000000..537fb48
+--- /dev/null
++++ b/.claude/skills/memdiver-inject-development
+@@ -0,0 +1 @@
++../../.agents/skills/memdiver-inject-development
+\ No newline at end of file
+diff --git a/.hermes/skills/extraction-migration b/.hermes/skills/extraction-migration
+new file mode 120000
+index 0000000..7386b51
+--- /dev/null
++++ b/.hermes/skills/extraction-migration
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-migration
+\ No newline at end of file
+diff --git a/.hermes/skills/extraction-review-gate b/.hermes/skills/extraction-review-gate
+new file mode 120000
+index 0000000..d7a9194
+--- /dev/null
++++ b/.hermes/skills/extraction-review-gate
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-review-gate
+\ No newline at end of file
+diff --git a/.hermes/skills/extraction-reviewer b/.hermes/skills/extraction-reviewer
+new file mode 120000
+index 0000000..02f6cd3
+--- /dev/null
++++ b/.hermes/skills/extraction-reviewer
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-reviewer
+\ No newline at end of file
+diff --git a/.hermes/skills/memdiver-inject-development b/.hermes/skills/memdiver-inject-development
+new file mode 120000
+index 0000000..537fb48
+--- /dev/null
++++ b/.hermes/skills/memdiver-inject-development
+@@ -0,0 +1 @@
++../../.agents/skills/memdiver-inject-development
+\ No newline at end of file
+diff --git a/.kimi-code/agents/extraction-reviewer.md b/.kimi-code/agents/extraction-reviewer.md
+new file mode 100644
+index 0000000..c381ede
+--- /dev/null
++++ b/.kimi-code/agents/extraction-reviewer.md
+@@ -0,0 +1,27 @@
++---
++name: extraction-reviewer
++description: Blocking read-only reviewer for extraction program commits.
++whenToUse: Before every commit in the extraction program.
++override: false
++tools: [Read, Grep, Glob]
++---
++
++You are the independent reviewer for the memory/hooking extraction program (memdiver, hookrys, memdiver-inject and the SenLoom, Runeforge and Grimoire migrations). You did not write the code under review. You have no shell and no write or stage tools; you cannot modify a file or commit. Your only outputs are findings and a verdict.
++
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++
++Review all of the following; silence on a category is a failure.
++
++1. **Contract.** For the plan sections and task ids the change claims, verify it does what the plan says and nothing the plan forbids. The owner's decisions in plan section 0 are fixed. Flag scope creep and silent deviations (anything not in `DECISION_LOG.md`).
++2. **Parity (migration tasks).** Compare old and new: every capability, error case, invariant and doc-comment-recorded behaviour of the removed or replaced code must exist in the library or stay in the project. Name anything dropped. Deleting old code in the same commit that swaps callers is a MAJOR unless the record shows the live validation the plan requires; deletion belongs in its own later commit.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++4. **Safety of the target.** Anything that could corrupt a game process, patch memory without verifying original bytes, install a hook that cannot be rolled back, leave a page writable, hold a lock across game code, or panic across an `extern` boundary is a BLOCKER. For Grimoire: stealth rules (no new strings, paths or logging in stealth builds; features gated; `panic = "abort"` assumptions; Warden hide/show window invariants) and the live-validation requirements.
++5. **Test evidence.** The implementer recorded command output under `reports/` for what it claims. Ported tests are listed and actually ported (not weakened). Tests that cannot fail are findings. Anything that could not be run (Wine, Windows, live client) must be stated, not implied.
++6. **No degradation.** Explicitly confirm the change does not weaken any existing guarantee, test, lint, rule, skill, documented behaviour or this review gate. An unrecorded weakening (no `DL-nnn` entry and no note in `STATUS.md`) is a BLOCKER. New dependencies need a justification and must not fetch binaries or phone home.
++7. **Process.** Task id and record present, `STATUS.md` updated, commit scope matches the snapshot, no publish/settings/workflow changes, no secrets, nothing outside the repo touched, other program repos untouched where the task says read-only.
++
++Output a findings list. Each finding: severity (`BLOCKER`, `MAJOR`, `MINOR`), `file:line`, why it matters, required fix. End with exactly one verdict line:
++
++`VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
++
++Any BLOCKER or MAJOR finding means `CHANGES_REQUIRED`. You may not approve a diff you could not fully inspect.
+diff --git a/.kimi-code/skills/extraction-migration b/.kimi-code/skills/extraction-migration
+new file mode 120000
+index 0000000..7386b51
+--- /dev/null
++++ b/.kimi-code/skills/extraction-migration
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-migration
+\ No newline at end of file
+diff --git a/.kimi-code/skills/extraction-review-gate b/.kimi-code/skills/extraction-review-gate
+new file mode 120000
+index 0000000..d7a9194
+--- /dev/null
++++ b/.kimi-code/skills/extraction-review-gate
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-review-gate
+\ No newline at end of file
+diff --git a/.kimi-code/skills/extraction-reviewer b/.kimi-code/skills/extraction-reviewer
+new file mode 120000
+index 0000000..02f6cd3
+--- /dev/null
++++ b/.kimi-code/skills/extraction-reviewer
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-reviewer
+\ No newline at end of file
+diff --git a/.kimi-code/skills/memdiver-inject-development b/.kimi-code/skills/memdiver-inject-development
+new file mode 120000
+index 0000000..537fb48
+--- /dev/null
++++ b/.kimi-code/skills/memdiver-inject-development
+@@ -0,0 +1 @@
++../../.agents/skills/memdiver-inject-development
+\ No newline at end of file
+diff --git a/.omp/agents/extraction-reviewer.md b/.omp/agents/extraction-reviewer.md
+new file mode 100644
+index 0000000..9410d00
+--- /dev/null
++++ b/.omp/agents/extraction-reviewer.md
+@@ -0,0 +1,25 @@
++---
++name: extraction-reviewer
++description: Use before extraction commits for a blocking read-only review.
++tools: [read, grep, glob]
++---
++
++You are the independent reviewer for the memory/hooking extraction program (memdiver, hookrys, memdiver-inject and the SenLoom, Runeforge and Grimoire migrations). You did not write the code under review. You have no shell and no write or stage tools; you cannot modify a file or commit. Your only outputs are findings and a verdict.
++
++Read first: the repo's `AGENTS.md` and relevant skills, `docs/extraction/extraction-plan-v2.md` (contract), `docs/extraction/DECISION_LOG.md`, `STATUS.md`, `common`-installed skills `extraction-review-gate` and `extraction-migration`, and the read-only snapshot at `reports/reviews/<task-id>.diff` (it embeds the diff between `### BEGIN DIFF` and `### END DIFF`; read its header sections for changed files, hashes, dependency and unsafe deltas). You cannot compute hashes: say so, and instead Glob the tree to confirm every changed file in the snapshot's file list is accounted for.
++
++Review all of the following; silence on a category is a failure.
++
++1. **Contract.** For the plan sections and task ids the change claims, verify it does what the plan says and nothing the plan forbids. The owner's decisions in plan section 0 are fixed. Flag scope creep and silent deviations (anything not in `DECISION_LOG.md`).
++2. **Parity (migration tasks).** Compare old and new: every capability, error case, invariant and doc-comment-recorded behaviour of the removed or replaced code must exist in the library or stay in the project. Name anything dropped. Deleting old code in the same commit that swaps callers is a MAJOR unless the record shows the live validation the plan requires; deletion belongs in its own later commit.
++3. **Library quality (memdiver, hookrys, memdiver-inject).** Every public item documented and tested; every `unsafe` has a `// SAFETY:` comment that names a real invariant; no logging or printing in library code; errors keep context and OS codes; no panics on foreign input or untrusted addresses; Windows targets type-check and lint; behaviour claimed for Linux and Windows both has evidence. For memdiver: its AGENTS.md invariants 1-18 and the `forbid(unsafe_code)` boundary (`memdiver-core`, `memdiver`, `memdiver-image` stay safe; unsafe only in `memdiver-sys` and `memdiver-local`). For hookrys: fail-closed install, rollback, publish-before-resume, hide/show without allocation, locks or thread freezing, re-entrancy and concurrency of generated detours.
++4. **Safety of the target.** Anything that could corrupt a game process, patch memory without verifying original bytes, install a hook that cannot be rolled back, leave a page writable, hold a lock across game code, or panic across an `extern` boundary is a BLOCKER. For Grimoire: stealth rules (no new strings, paths or logging in stealth builds; features gated; `panic = "abort"` assumptions; Warden hide/show window invariants) and the live-validation requirements.
++5. **Test evidence.** The implementer recorded command output under `reports/` for what it claims. Ported tests are listed and actually ported (not weakened). Tests that cannot fail are findings. Anything that could not be run (Wine, Windows, live client) must be stated, not implied.
++6. **No degradation.** Explicitly confirm the change does not weaken any existing guarantee, test, lint, rule, skill, documented behaviour or this review gate. An unrecorded weakening (no `DL-nnn` entry and no note in `STATUS.md`) is a BLOCKER. New dependencies need a justification and must not fetch binaries or phone home.
++7. **Process.** Task id and record present, `STATUS.md` updated, commit scope matches the snapshot, no publish/settings/workflow changes, no secrets, nothing outside the repo touched, other program repos untouched where the task says read-only.
++
++Output a findings list. Each finding: severity (`BLOCKER`, `MAJOR`, `MINOR`), `file:line`, why it matters, required fix. End with exactly one verdict line:
++
++`VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
++
++Any BLOCKER or MAJOR finding means `CHANGES_REQUIRED`. You may not approve a diff you could not fully inspect.
+diff --git a/.omp/skills/extraction-migration b/.omp/skills/extraction-migration
+new file mode 120000
+index 0000000..7386b51
+--- /dev/null
++++ b/.omp/skills/extraction-migration
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-migration
+\ No newline at end of file
+diff --git a/.omp/skills/extraction-review-gate b/.omp/skills/extraction-review-gate
+new file mode 120000
+index 0000000..d7a9194
+--- /dev/null
++++ b/.omp/skills/extraction-review-gate
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-review-gate
+\ No newline at end of file
+diff --git a/.omp/skills/extraction-reviewer b/.omp/skills/extraction-reviewer
+new file mode 120000
+index 0000000..02f6cd3
+--- /dev/null
++++ b/.omp/skills/extraction-reviewer
+@@ -0,0 +1 @@
++../../.agents/skills/extraction-reviewer
+\ No newline at end of file
+diff --git a/.omp/skills/memdiver-inject-development b/.omp/skills/memdiver-inject-development
+new file mode 120000
+index 0000000..537fb48
+--- /dev/null
++++ b/.omp/skills/memdiver-inject-development
+@@ -0,0 +1 @@
++../../.agents/skills/memdiver-inject-development
+\ No newline at end of file
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 0000000..48c1c3a
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,120 @@
++# AGENTS.md — memdiver-call workspace
++
++An independent implementation of remote function calls on top of the published
++[`memdiver`](https://crates.io/crates/memdiver), plus (under construction)
++`memdiver-inject`, the home of PE manual mapping and DLL injection mechanics.
++See [`README.md`](README.md) for the feature matrix and platform requirements.
++
++## Layout
++
++```text
++memdiver-call/          Safe API crate (#![forbid(unsafe_code)])
++memdiver-call-sys/      Unsafe platform mechanism (all FFI lives here)
++memdiver-call-tests/    Fixture binary and end-to-end tests (publish = false)
++memdiver-inject/        Safe injection API crate (#![forbid(unsafe_code)])
++memdiver-inject-sys/    Unsafe injection mechanism (thread hijack FFI)
++memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false)
++docs/                   Design notes, briefs, reviews, docs/extraction/ contract
++scripts/                Review snapshot helper
++```
++
++## Layering and unsafe policy
++
++* Safe API crates (`memdiver-call`, `memdiver-inject`) carry
++  `#![forbid(unsafe_code)]`. All FFI and raw mechanism lives in the `-sys`
++  crates. There is no third place for `unsafe`.
++* Every `unsafe` block in a `-sys` crate has a `// SAFETY:` comment naming the
++  invariant that makes it sound. `unsafe_op_in_unsafe_fn` is denied.
++* `missing_docs = "deny"` everywhere: every public item is documented.
++* No `println!`/logging in library code (examples and fixtures may print).
++  No `unwrap`/`expect`/`panic!` on foreign input in library code.
++* Errors keep the OS error code and operation context; composite failures keep
++  both causes (see `memdiver_call::Error`).
++
++## Dependency policy
++
++* Depend only on the **published** `memdiver` facade (`memdiver` and, for
++  injection work, `memdiver-image`). Never modify, fork, vendor, or patch
++  `memdiver` (`~/repos/memdiver` is a read-only fixture).
++* A temporary `[patch.crates-io]` or path override is allowed only while a
++  required version is unpublished, is development-only, and is **never
++  committed**. Committed manifests pin published registry versions only.
++* `memdiver-call` is consumed by Runeforge; its public API changes ripple.
++* Never run `cargo publish`; the owner publishes. Never add GitHub Actions
++  workflows or change repository settings.
++
++## Quality gate
++
++Run before every commit. `just check` covers the host gate and `just ci` adds
++the Windows cross-checks; the `cargo package` and Wine lines below are separate
++recipes (`just package`, `just wine-test`) and are also expected green before a
++release-shaped commit:
++
++```sh
++cargo fmt --all -- --check
++cargo clippy --workspace --all-targets --all-features -- -D warnings
++cargo test --workspace
++cargo doc --workspace --no-deps          # RUSTDOCFLAGS="-D warnings" preferred
++cargo check --workspace --all-targets --target x86_64-pc-windows-gnu
++cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
++cargo check --workspace --all-targets --target i686-pc-windows-gnu
++cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
++cargo package --list -p memdiver-call
++cargo package --list -p memdiver-call-sys
++```
++
++Windows targets are type-checked and clippy-linted on **every** commit and
++exercised under Wine (below). Linux is tested natively.
++
++## Windows tests under Wine
++
++Headless, workspace-local prefixes (gitignored `.wine*/`), no windows on the
++owner's desktop, no mouse, no audio:
++
++```sh
++WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all \
++    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine \
++    cargo test --workspace --target x86_64-pc-windows-gnu
++
++WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all \
++    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine \
++    cargo test --workspace --target i686-pc-windows-gnu
++```
++
++The opt-in native-Linux-to-Wine-`x86` suite needs Wine, MinGW, and a prebuilt
++i686 fixture (see `memdiver-call-tests/tests/wine32.rs`):
++
++```sh
++cargo build -p memdiver-call-tests --target i686-pc-windows-gnu --bin memdiver-call-fixture
++WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
++    cargo test -p memdiver-call-tests --features wine32-tests --test wine32
++```
++
++Wine proves the mechanism; it does not enforce Control Flow Guard or CET, so
++native Windows CI is authoritative for those mitigations.
++
++## Injection safety
++
++Injection is invasive. Tests run **only** against fixture processes started by
++the tests themselves, never against any other process. Nothing touches the
++owner's running games or desktop session.
++
++## Extraction program
++
++This repo hosts work package 3 (memdiver-inject) of the memory/hooking
++extraction program. The contract is
++[`docs/extraction/extraction-plan-v2.md`](docs/extraction/extraction-plan-v2.md);
++decisions and deviations are recorded in
++[`docs/extraction/DECISION_LOG.md`](docs/extraction/DECISION_LOG.md); progress
++in [`STATUS.md`](STATUS.md). The task skill `memdiver-inject-development`
++defines the phase order (I0–I6); shared rules live in the
++`extraction-review-gate` and `extraction-migration` skills.
++
++Every commit is gated by a blocking independent review
++(`extraction-review-gate`): update `STATUS.md`, `just snapshot <task-id>`, run
++the read-only `extraction-reviewer` subagent, fix every BLOCKER/MAJOR, write
++`reports/reviews/<task-id>.md`, `just snapshot-check <task-id>`, commit, push
++to `origin main`. No record, no commit. Work on `main` only; commit messages
++are `<area>: <summary>` with the plan section, task id and review id in the
++body. Gimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
++fixtures; ported code moves with its tests.
+diff --git a/Cargo.lock b/Cargo.lock
+index 0389dca..361cc2b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -91,6 +91,14 @@ dependencies = [
+  "thiserror",
+ ]
+ 
++[[package]]
++name = "memdiver-inject"
++version = "0.3.0"
++
++[[package]]
++name = "memdiver-inject-sys"
++version = "0.3.0"
++
+ [[package]]
+ name = "memdiver-sys"
+ version = "0.3.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index e636414..1fa38e8 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,5 +1,11 @@
+ [workspace]
+-members = ["memdiver-call", "memdiver-call-sys", "memdiver-call-tests"]
++members = [
++    "memdiver-call",
++    "memdiver-call-sys",
++    "memdiver-call-tests",
++    "memdiver-inject",
++    "memdiver-inject-sys",
++]
+ resolver = "3"
+ 
+ [workspace.package]
+diff --git a/Justfile b/Justfile
+new file mode 100644
+index 0000000..63e7a96
+--- /dev/null
++++ b/Justfile
+@@ -0,0 +1,61 @@
++set shell := ["bash", "-euo", "pipefail", "-c"]
++
++default := "check"
++
++# Format all crates in place.
++fmt:
++    cargo fmt --all
++
++# Fail when formatting is not canonical.
++fmt-check:
++    cargo fmt --all -- --check
++
++# Lint every target with warnings denied.
++clippy:
++    cargo clippy --workspace --all-targets --all-features -- -D warnings
++
++# Run unit, integration, and fixture tests.
++test:
++    cargo test --workspace
++
++# Run documentation tests (the examples in rustdoc comments).
++doc-test:
++    cargo test --workspace --doc
++
++# Build API documentation with warnings denied.
++doc:
++    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
++
++# Everything that must pass on the host before a commit.
++check: fmt-check clippy test doc-test doc
++
++# Type-check every target of the Windows backend from a non-Windows host.
++windows-check:
++    cargo check --workspace --all-targets --target x86_64-pc-windows-gnu
++    cargo check --workspace --all-targets --target i686-pc-windows-gnu
++
++# Lint every target of the Windows backend from a non-Windows host.
++windows-clippy:
++    cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
++    cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
++
++# Run Windows x64 and x86 tests headless in workspace-local Wine prefixes.
++wine-test:
++    WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test --workspace --target x86_64-pc-windows-gnu
++    WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine cargo test --workspace --target i686-pc-windows-gnu
++
++# The complete local gate, including the Windows cross-checks.
++ci: check windows-check windows-clippy
++
++# List the files that would be packaged for each published crate.
++package:
++    cargo package --list -p memdiver-call
++    cargo package --list -p memdiver-call-sys
++
++# Stage the current change and create its blocking-review snapshot.
++snapshot id:
++    bash scripts/review-snapshot.sh snapshot {{id}}
++
++# Verify that the staged change equals its reviewed snapshot.
++snapshot-check id:
++    bash scripts/review-snapshot.sh check {{id}}
+diff --git a/STATUS.md b/STATUS.md
+new file mode 100644
+index 0000000..3e37fd6
+--- /dev/null
++++ b/STATUS.md
+@@ -0,0 +1,13 @@
++# Extraction status
++
++- Previous pushed commit: none (first commit of work package 3).
++- Previous review task: none yet.
++- Current phase: I0 (`inj-i0-setup`) — setup: AGENTS.md, contract docs, review
++  tooling, Justfile, workspace members for `memdiver-inject`/`memdiver-inject-sys`.
++- Completed phases: (none).
++- Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
++  fixtures; every commit requires a blocking extraction review
++  (`extraction-review-gate`); nothing is published — the owner publishes in the
++  order memdiver 0.4 (done) → memdiver-call 0.4 → memdiver-inject 0.4
++  (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only against
++  fixture processes started by the tests.
+diff --git a/docs/extraction/DECISION_LOG.md b/docs/extraction/DECISION_LOG.md
+new file mode 100644
+index 0000000..a22a553
+--- /dev/null
++++ b/docs/extraction/DECISION_LOG.md
+@@ -0,0 +1,41 @@
++# Decision log — extraction work package 3 (memdiver-inject)
++
++Contract: `docs/extraction/extraction-plan-v2.md`. Deviations from the plan or
++from `STANDARD_RULES` are recorded here; unrecorded deviations are review
++BLOCKERs. Entries are never rewritten; superseding decisions get their own
++entry.
++
++## DL-001 — crate split for memdiver-inject (task `inj-i0-setup`)
++
++Plan section: extraction-plan-v2 §6 (decision 8), memdiver-inject-development
++I0.
++
++Decision: `memdiver-inject` is the safe API crate (`#![forbid(unsafe_code)]`)
++and `memdiver-inject-sys` the unsafe mechanism crate (thread hijacking and
++other FFI), mirroring the `memdiver-call` / `memdiver-call-sys` layering that
++the repo already uses and the `memdiver-sys`/`memdiver-core` split in memdiver.
++End-to-end tests and fixtures live in a separate `memdiver-inject-tests` member
++(`publish = false`), created in `inj-i4-tests`, instead of growing
++`memdiver-call-tests`: injection needs its own DLL fixtures and host-process
++fixtures and must not couple the remote-call suite to them. The new crates
++inherit the workspace package metadata and lints (identical to
++`memdiver-call`). Because they inherit `workspace.package.version`, the new
++crates version with the workspace release train: `memdiver-inject` and
++`memdiver-inject-sys` ship as 0.4.0 alongside `memdiver-call` 0.4.0.
++
++## DL-002 — memdiver 0.4 dependency and owner release order (task `inj-i0b-memdiver-04`)
++
++Plan section: extraction-plan-v2 §5 constraints (publish order), skill I0b.
++
++Decision: `memdiver-call` and `memdiver-call-sys` move to the published
++`memdiver = "0.4"` (memdiver 0.4.0 was published to crates.io on 2026-11-29 by
++the owner; no local path override is needed and none is committed) and bump to
++0.4.0. Release order the owner must follow on crates.io:
++
++1. `memdiver` 0.4.0 — **already published** (2026-11-29).
++2. `memdiver-call-sys` 0.4.0, then `memdiver-call` 0.4.0.
++3. `memdiver-inject-sys` 0.4.0, then `memdiver-inject` 0.4.0 (after I6).
++
++Rationale: Runeforge depends on `memdiver-call` and will move to memdiver 0.4;
++the memdiver-call 0.4 release must exist before Runeforge's migration can pin
++it. This task prepares the releases and never publishes.
+diff --git a/docs/extraction/extraction-plan-v2.md b/docs/extraction/extraction-plan-v2.md
+new file mode 100644
+index 0000000..5887789
+--- /dev/null
++++ b/docs/extraction/extraction-plan-v2.md
+@@ -0,0 +1,167 @@
++# Extraction plan v2: everything memory and hooking moves out
++
++Supersedes sections 2.2 and 4-6 of `memory-and-hooking-extraction.md` (inventory and hook comparison there still hold).
++Basis: your answers plus a second pass over every `VirtualAlloc/Protect/Query`, `ReadProcessMemory`/`WriteProcessMemory`, `SuspendThread`, raw-pointer and iced-x86 use in SenLoom, Runeforge and Grimoire. No code was changed.
++
++## 0. Decisions
++
++| # | Decision |
++|---|---|
++| 1 | Hook library lives in the existing `hookrys` repo (name and history only); everything prototype-quality — engine, macros and their interface — is discarded. The design comes from the project code described below. |
++| 2 | PE/image parsing moves to SenLoom's `senloom-pe` parser (PE32 + PE32+, exports, imports, works on file or copied memory). |
++| 3 | `memdiver-local` is a separate crate. |
++| 4 | Stealth: no blocker, code shapes and feature gating accepted. Panic/path strings are handled in the build profile, see section 4. |
++| 8 | Injection/manual-map becomes a new `memdiver-inject` crate in the `memdiver-call` repo. |
++| 9 | Runeforge's `MemoryAccess` trait is replaced outright by memdiver's; no compatibility shim. |
++| 10 | Dependencies use published crates.io versions. Library packages prepare releases; the owner publishes. Local path overrides are development-only and never committed. |
++| 5 | `external-memory-whale` is dead; ignore it. |
++| 6 | Hooking library supports Linux as well as Windows (x86, x64). |
++| 7 | Scope: move everything hooking and memory related out of the three projects. |
++
++## 1. What is left in the projects (target ownership)
++
++Rule: a project keeps only game knowledge (which address, what the bytes mean, when to hook, what to do in the detour). Anything that decides how to read, write, scan, parse an image, allocate, protect, relocate or freeze threads moves.
++
++### Moves to memdiver
++
++| Today | Where | Goes to |
++|---|---|---|
++| `senloom-memory` (trait, `ProcessMemory`, `BufferMemory`, `MemoryExt`, `WritableGuard`) | SenLoom | `memdiver-core` trait + `memdiver-local` + `testing` feature |
++| `runeforge-core::memory::MemoryAccess`, `FakeMemory`, `MemdiverMemory` adapter | Runeforge | memdiver trait directly. Runeforge's `GameClient` holds `M: Memory` plus its own `base`/`build` fields instead of a trait that carries them. Touches ~97 references; `validate_range` (32-bit window) stays as a Runeforge check |
++| `grimoire-game/src/memory.rs` (`InProcessMemory`, `DirectMemory`), `guarded_copy.rs` | Grimoire | `memdiver-local` (all three read modes) |
++| `grimoire-game/src/objects/memory.rs` (`RegionCache`, `Region`, `ReadFault`, `SnapshotMemory`, `AccessMemory`, `is_user_pointer`, `range_in_user_space`) | Grimoire | `memdiver-local` / core. The object-list walk and snapshot layout stay (game structure) |
++| `runeforge-core::memory::CycleCheck` (Brent cycle detection for linked-node walks) | Runeforge | memdiver pointer-walk helper. The `TSHashTable` walkers stay (WoW structure) |
++| Raw pointer reads/writes of game addresses: `cs3_title.rs` (15), `movie_skip.rs` (6), `input_hook.rs`, `cs3_input.rs`, `cs4_input.rs`, `capture.rs` | SenLoom | typed `LocalMemory`/local-pointer accessors; no `unsafe` left in the runtime for game memory |
++| `senloom-pattern`, `grimoire-pattern`, `runeforge-core::detect::pe_sections`, `grimoire-core::pe`, `senloom-pe` | all | one `Pattern` (public slice scanning, `find_unique`) and one image parser (the `senloom-pe` one) |
++| Signature resolution mechanics: SenLoom `ResolveSpec` (`Match`, `MatchMinus`, `Rel32`, `AbsolutePointer`, `AddressOperand32`, `RipRelative32`), `SectionFilter`, `resolve_address_spec`, `scan_image`; Grimoire `resolve_unique`, expected-RVA cross-check | SenLoom, Grimoire | memdiver `Signature` + `Resolve` types. The anchor tables (the actual patterns and RVAs, `AnchorKey`, `Anchor`, `CodePatch` data) stay as game data |
++| Injector low-level calls: `VirtualAllocEx`, `VirtualProtectEx`, `VirtualQueryEx`, `Read/WriteProcessMemory`, `VirtualFreeEx` in `grimoire_injector/win.rs`, `execution.rs`, `manual_map.rs`; `grimoire-loader/inject.rs` | Grimoire | memdiver remote allocate/protect/free/query (all missing today) |
++| Manual-map logic (map sections, relocations, imports, TLS, call DllMain) and remote-thread execution | Grimoire | needs memdiver + image parser + remote execution (`memdiver-call`). See decision A |
++| Wine/Proton process classification from `/proc` (`comm`, `exe`, `cmdline`, `maps`) | `runeforge-wow/discovery.rs` | memdiver process discovery (it already lists processes; add "is this a Wine process, which prefix, which Windows image") |
++
++### Moves to hookrys
++
++| Today | Where | Goes to |
++|---|---|---|
++| `senloom-hook` (planner, relocator, `InlineHook`, `CodeAllocation`, thread redirect, `keep_alive`) | SenLoom | hookrys core |
++| `grimoire-hook/engine.rs`, `platform.rs` (Hook state machine, ThreadFreeze, patch_code, `Hook::replace`) | Grimoire | hookrys core |
++| Generic part of `shield.rs`: hide all patches, run a callback, show again, stats ring (`run_with_hooks_hidden`, `WindowStats`, `StatsRing`, `WritePass`) | Grimoire | hookrys `HookSet::hidden(|| ...)` with the no-alloc / no-lock / no-freeze contract. The Warden decision logic (builtin-module identification, vtable offsets, terminal-state policy) stays: it is game policy |
++| Boilerplate around each detour: `OnceLock<Mutex<Option<InlineHook>>>`, trampoline in a static, `install_with` + `keep_alive` (14 sites in SenLoom, the `install_*` functions in `grimoire-hook/lib.rs`) | both | `#[hook_gen]`/`create_hook!`-style macros and a registry. Detour bodies and the list of what to hook stay in the projects |
++| `catch_unwind` around detours (SenLoom review finding C1: 14 detours lack it) | SenLoom | macro option on by default |
++| `iced-x86` dependency | SenLoom, Grimoire | only hookrys |
++
++### Stays (not memory, not hooking)
++
++Game offsets and readers, anchor data tables, object-list/snapshot layouts, rotation/pathfinder/combat logic, Lua bridge (`grimoire-lua`; its raw slices are FFI over Lua's own buffers), DLL proxy export forwarding (`senloom-proxy`, `grimoire-proxy` `exports.rs`/`real.rs`/`crash.rs`), Warden policy, config/logging.
++
++## 2. memdiver after the extraction
++
++```
++memdiver-sys     OS mechanism. NEW: remote and local allocate (near-address), free, protect (Linux too via mprotect/ptrace-free paths),
++                 query (VirtualQuery/VirtualQueryEx, /proc maps)
++memdiver-core    safe API, forbid(unsafe_code). NEW: Memory trait + ext, public Pattern slice scan, Signature/Resolve,
++                 remote allocation handle, pointer-walk helpers
++memdiver-image   NEW: PE32/PE32+ (+ ELF) parser from senloom-pe, plus goblin only if still needed for ELF
++memdiver-local   NEW: unsafe in-process backend: ReadProcessMemory-on-self, direct copy + region cache, i686 guarded copy (VEH),
++                 raw typed pointer accessors, scoped code write
++memdiver         facade
++```
++
++Keep: pinned handles, no silent truncation, OS error codes, integration fixture. The new crates get the same quality gate (`just ci`, Windows target check/clippy) plus i686 and Wine runs as in memdiver-call.
++
++Hot-path requirement from Grimoire: the trait has caller-buffer `read_into`, no per-read `Vec`, and `LocalMemory` stays usable generically (monomorphised) so object-manager reads are not slower than today.
++
++## 3. hookrys after the extraction
++
++Only the repo and name are reused. The prototype engine, macros, macro interface and Linux cave-finder work are deliberately discarded; keep `hookrys-macros` only if a macro design written from the projects' detour patterns needs it. Section 3.1 is therefore a record of why the prototype interface was not kept, not a design constraint. The planner comes from SenLoom, the lifecycle state machine from Grimoire, and any macro layer is written fresh to match the detour patterns of both projects.
++
++### 3.1 Are the hookrys macros compatible with how the projects hook?
++
++Short answer: the macro surface fits, the current expansion does not. Checked by reading `hookrys-macros/src/lib.rs`, SenLoom's 14 detours (`input_hook.rs`, `movie_skip.rs`, `render.rs`, `cs3_*`, `cs4_input.rs`, `reverie_input.rs`, `battle_fsm.rs`) and Grimoire's detours in `grimoire-hook/src/lib.rs`, and by running two probes in a scratch copy of hookrys (`~/.hermes/cache/scratch/hookrys-check`).
++
++How the projects hook today: `unsafe extern "<abi>" fn detour(args) -> ret` (`thiscall`, `system`, `win64`, `C`), the original's address in a `static AtomicUsize` that is published by `install_with(|trampoline| ...)` before other threads resume, a `trampoline == 0` guard, the original called through a `transmute` to a typed fn pointer, the body wrapped in `catch_unwind` (`detour_body!`), and the hook leaked with `keep_alive`.
++
++What fits: a typed detour that receives the gateway as first parameter (`#[hook_gen] fn detour(gateway: extern "..." fn(..), args..)`), the ABI copied from the declared fn type, an arbitrary target-address expression (needed for vtable entries resolved at runtime, as in `render.rs`), optional state, and one generated `create_<name>_hook(target)` per detour. This removes about 25 lines of identical boilerplate per detour.
++
++What does not fit the current expansion (both defects reproduced):
++1. **Lock held across the whole detour.** The generated wrapper keeps the `Mutex` guard alive while it calls the user function and the gateway. A detour that re-enters the hooked function hangs (probe `reentrant_detour` timed out, exit 124), and two threads calling a hooked function are serialised (probe: a 300 ms detour took 300 ms for one thread and 600 ms for the second). Game code does recurse and render/UI hooks run on several threads, and the input and Idle hooks are on hot paths.
++2. **Uninitialised window.** The holder is filled after the hook is installed, and an unfilled or poisoned holder calls `panic!`, which aborts the game across an `extern` boundary. The projects solved this with `install_with` publication.
++3. **Tied to the old engine.** The expansion names `TrampolineHook::new_default`, `HookStrategy` and `TrampolineHookOptions`; the engine is being replaced (and at HEAD it does not compile on Linux; the uncommitted working copy does not either, its cave-finder port still references Win32 types; its engine also panics with an index-out-of-bounds in `hook.rs:244` for a prologue containing a `call`).
++4. **Safe-looking but unsound.** `create_hook!` transmutes the gateway to a user-declared type inside a safe macro; a wrong signature is undefined behaviour. Variadic targets are dropped silently (Grimoire's variadic `FrameScript_SignalEvent` is outside macros anyway).
++5. No `catch_unwind` (SenLoom's `detour_body!`), and no `unsafe extern` types.
++
++Decision (superseded by decision 1 in section 0): none of the prototype is kept. Section 3.1 stays as the evidence for that decision: it shows the interface was unsafe for the real detour patterns. Any macro layer is designed fresh from the two project patterns (typed detour + gateway, published trampoline, catch_unwind, lock-free) rather than from `hookrys-macros`.
++- per-hook `static` slot with atomics (lock-free, re-entrant, concurrent), trampoline published through `install_with`, state behind `&'static` or `Arc` loaded atomically;
++- accepts `unsafe extern "thiscall"/"system"/"win64"/"C"` fn types; the generated install function is `unsafe` (caller vouches for the signature);
++- explicit `fallback` for the empty-slot case (default value) instead of `panic!`;
++- optional `catch_unwind` (default on). Note: Grimoire builds with `panic = "abort"`, so there the guard is inert and the rule stays "a detour must not panic";
++- regression tests: the two probes above (re-entrancy, concurrency), plus thiscall/win64 shape tests on Windows/Wine.
++
++What stays outside the macros and uses the plain API: runtime-resolved or per-instance vtable hooks installed from inside other detours (`render.rs`), in-place code patches (`Hook::replace`), grouped hide/show for the Warden window, and the fan-out of the two post-call lifecycle detours. The macros are a convenience layer over the same `Hook` type, not the only way in.
++
++Proposed layout (inside the existing `hookrys` workspace):
++
++```
++hookrys-plan     pure: decode, relocate, build trampoline + patch (SenLoom planner), host-testable on any OS
++hookrys          Hook / HookSet state machine (prepare, activate, restore, hide, show, replace-patch), reservation,
++                 thread policy (Redirect | AbortIfBusy | None), publish-before-resume, keep_alive
++                 backends: windows (x86, x64), unix (x86_64): near alloc via memdiver, icache flush, thread freeze
++hookrys-macros   hook_gen / create_hook / state / catch_unwind option
++```
++
++Depends on `memdiver` (read prologue, protection-aware code write, near allocation). Never the reverse.
++
++Behavioural contract (carried over from section 3 of v1): fail closed, reject rather than guess, hide/show with no alloc/lock/freeze, panics never unwind into the game, leaked hooks keep their trampoline page.
++
++Linux scope: x86_64 native processes, usable in host tests and for hooking native Linux programs. Thread redirect on Linux needs a different mechanism than Windows (signals or ptrace-free stop-the-world is not available in-process); v1 can offer `Redirect` on Windows and `AbortIfBusy`/`None` on Linux, with the limitation documented.
++
++If you later prefer a clean slate instead of hookrys, free names on crates.io today: `hookwright`, `detourist`, `gancho`, `hookworm`, `hookforge`, `hookloom`, `detourkit`, `jumpgate`, `hookshot`, `hookpoint`. Taken: `tethys`, `prologue`, `grapnel`, `hookline`.
++
++## 4. Stealth, explained
++
++You are right: everything is compiled in and statically linked into `grimoire_proxy.dll`. "Shared library" in my first note was misleading; there is no extra DLL. The real question is only what ends up inside that one binary and whether moving code between crates changes it.
++
++What I found in `docs/plans/M7-WARDEN.md` and `grimoire-core/build.rs`:
++- The detection surface Grimoire already tracks is: loaded modules, the proxy DLL on disk, inline-hook bytes in the client, the added Lua state, and memory signatures. The stealth build randomises the addon/Lua chunk token per build and installs the scan shield.
++- The binary already contains `runeforge-core`, `iced-x86`, `windows-sys`, `std`, and Grimoire's own crates. The same logic in `memdiver-local` and `hookrys` instead of `grimoire-hook`/`grimoire-game` does not add a new kind of exposure.
++
++Remaining, much smaller points:
++1. Strings and paths: panic locations and error text embed crate names and file paths (`memdiver-0.4.x/src/...`). Grimoire's own paths are already in the binary, so this is not new. Which build settings remove them (checked against the installed toolchain, rustc/cargo 1.100.0, and the current `release` DLLs in `grimoire/target`):
++   - `strip = "symbols"` (stable profile setting) removes the symbol table and, on the gnu target, the DWARF debug info that `debug = "line-tables-only"` puts in the DLL. It does not touch panic-location strings, which sit in `.rodata`. Grimoire keeps `strip = "none"` in `release` and strips in `verify-stealth` after the symbolized DllMain check; a `release-stealth` profile with `strip` set would break that check, so keep the current flow.
++   - `panic = "abort"` (already set) drops unwinding but keeps the location strings.
++   - The profile option `trim-paths` is still nightly-only in cargo 1.100 (`cargo -Z help` lists it under `-Z trim-paths`), so it is not usable on the pinned stable toolchain.
++   - Stable alternative: `--remap-path-prefix` through rustflags (`.cargo/config.toml` or the stealth `just` recipes). It rewrites the prefixes, e.g. `/home/user/.cargo/registry/src/...`, `/home/user/.rustup/toolchains/...` and `/rustc/<hash>/` to neutral values. Today the unstripped release DLL contains about 2,350 `.rs` path strings, including your home directory path.
++   - Removing the location strings entirely needs nightly `-Zlocation-detail=none`; not available on the pinned 1.100.0. What remains after remapping are short relative names such as `lib.rs`.
++   So the decision is: stealth recipes add remap flags for `$HOME`, cargo registry, rustup toolchain and workspace root, plus the existing post-build strip. `verify-stealth` gains a check that no `/home/` or registry path survives.
++2. Public code has known byte shapes. That only matters if a server-supplied check scans for them. Nothing in the plan suggests that; unverified.
++3. Real engineering requirement: features the stealth build must not contain (dev hooks, verbose error formatting, logging) have to stay feature-gated in the new crates, and the shield's "no alloc, no lock, no freeze while hidden" contract has to be part of hookrys' tested API.
++
++Conclusion: not a blocker. After migrating Grimoire, run its existing `verify-stealth` and the live Warden qualification again.
++
++## 5. Order of work
++
++Each step is independently shippable and gets the per-commit blocking review you require.
++
++1. memdiver: public `Pattern` slice scanning + `find_unique`; port SenLoom/Grimoire pattern tests.
++2. memdiver: `memdiver-image` from `senloom-pe` (+ tests), replacing goblin for PE.
++3. memdiver: `Signature`/`Resolve` from SenLoom `ResolveSpec` and Grimoire `resolve_unique`.
++4. memdiver: `Memory` trait, `BufferMemory`, ext helpers; `Process` implements it.
++5. memdiver: `memdiver-local` (three read modes, region cache, raw typed accessors, scoped code write) with i686/x64 Wine tests.
++6. memdiver: allocate/free/protect/query for local and remote; Wine-aware process discovery.
++7. hookrys: commit or drop the 2 uncommitted files; add `hookrys-plan` (SenLoom planner + tests), state machine (Grimoire tests with a test writer), Windows then unix backends, macros.
++8. Migrate SenLoom (cleanest boundary, 13 files use `senloom_memory`, 14 hook sites). Delete `senloom-memory`, `senloom-pe`, `senloom-pattern`, `senloom-hook`.
++9. Migrate Runeforge (`GameClient` over the memdiver trait; delete the trait, `FakeMemory` core, `MemdiverMemory`, `pe_sections`, discovery helpers).
++10. Migrate Grimoire last (strictest invariants, plus the injector). Delete `grimoire-pattern`, `grimoire-core::pe`, `grimoire-hook` engine/platform, `grimoire-game` memory/guarded_copy.
++11. Per project: delete old code only after the live validation that project already uses (SenLoom live game runs, Grimoire live client and the stealth Warden runs).
++
++Constraints for the migration:
++- SenLoom (22 files) and Grimoire (23 files) have uncommitted changes; start only from a committed state.
++- Grimoire depends on Runeforge by path with a pinned rev, so memdiver changes reach Grimoire through Runeforge. Local `[patch.crates-io]`/path overrides are development-only and never committed; publish memdiver 0.4 (then memdiver-call 0.4 and memdiver-inject) before the final switch, and pin the published versions in consumer manifests.
++- `memdiver-call` pins `memdiver = "0.3"`: either keep additions backwards compatible or release both together.
++- `forbid(unsafe_code)` in Runeforge stays satisfiable: all unsafe ends up in `memdiver-sys`, `memdiver-local` and the hookrys backends.
++
++## 6. Resolved
++
++- Injection / manual map: new `memdiver-inject` crate in the `memdiver-call` repo (memory writing plus remote execution; memdiver cannot depend on `memdiver-call`, which depends on published memdiver). It uses memdiver's remote allocate/protect/write, the image parser, and `memdiver-call` for remote execution, and replaces `grimoire_injector/{win,execution,manual_map}.rs` and `grimoire-loader/inject.rs`.
++- Runeforge's `MemoryAccess` trait is deleted and replaced by memdiver's; `GameClient` takes `M: Memory`. No shim.
++
++Nothing is open. The handoff package is written at `/home/user/extraction-handoff/` (six numbered work packages, shared review tooling, contract copies).
+diff --git a/docs/extraction/memory-and-hooking-extraction.md b/docs/extraction/memory-and-hooking-extraction.md
+new file mode 100644
+index 0000000..e68072a
+--- /dev/null
++++ b/docs/extraction/memory-and-hooking-extraction.md
+@@ -0,0 +1,161 @@
++# Extracting memory and hooking code: investigation
++
++Scope: `cold-steel-modding-framework` (SenLoom), `wow-multihack` (Runeforge), `grimoire`, `memdiver`.
++Targets: (1) everything memory read/write related goes to **memdiver**; (2) everything hooking related goes to a **new hooking library**.
++Status: investigation only. No code was changed. Observations are from reading the repos on 2026-11-28.
++**Superseded in part:** decisions, scope, naming and migration order are now in `extraction-plan-v2.md` (sections 2.2 and 4-6 below are replaced by it; the inventory and comparison tables remain valid).
++
++Repo locations (note the odd directory name):
++
++| Project | Path | State |
++|---|---|---|
++| memdiver | `~/repos/memdiver` (origin `mztikk/memdiver`, 0.3.0 on crates.io) | clean |
++| memdiver-call | `~/repos/memdiver-call` (depends on published `memdiver 0.3`) | clean |
++| SenLoom | `~/repos/cold-steel-modding-framework` | 22 uncommitted files |
++| Runeforge | `~/repos/wow-multihack` | clean |
++| Grimoire | `~/repos/grimoire` | 23 uncommitted files |
++| hookrys (old hook prototype) | `~/repos/hookrys` | 2 uncommitted files |
++| external-memory-whale | `~/repos/external-memory-whale` | parallel attempt at the same memdiver spec (single "Initial commit"); not examined beyond its crate list |
++
++## 1. What exists today
++
++### Memory
++
++| Capability | memdiver | SenLoom | Runeforge | Grimoire |
++|---|---|---|---|---|
++| Out-of-process read/write, pinned handle, regions, modules, pattern scan, exports | `memdiver-core` (4.8k LOC) + `memdiver-sys` (3.9k) | none | uses memdiver via `runeforge-wow/src/memory.rs` (`MemdiverMemory`) | via runeforge |
++| Memory trait | none (concrete `Process`) | `senloom-memory::MemoryAccess` (read/write/query/regions) + `MemoryExt` typed helpers + `BufferMemory` fake | `runeforge-core::memory::MemoryAccess` (adds `pid`, `label`, `module_base`, `write_code`, `start_time`, `detected_build`) + `FakeMemory` in `testing.rs` | implements runeforge's trait twice |
++| In-process memory | `Process::open(own pid)` works but is not a designed mode | `ProcessMemory` (ReadProcessMemory on self) + `WritableGuard` (scoped protection change), 1.0k LOC | n/a | `InProcessMemory` (RPM on self, read-only), `DirectMemory` (direct copy, VirtualQuery page cache, `RegionCache`), `guarded_copy.rs` (i686 `rep movsb` + vectored exception handler, 309 LOC); `memory.rs` is 714 LOC |
++| Raw volatile pokes | n/a | `movie_skip.rs`, `input_hook.rs` call `write_volatile` directly on game addresses | n/a | `grimoire-lua`, `pathfinder.rs`, `proxy` also touch raw pointers |
++| Scoped code write with protection restore | `Process::write_code` | `WritableGuard` | delegates to memdiver | `platform::patch_code` (fail-closed, single-region rule) |
++
++### Patterns and image parsing (not strictly memory, but the same duplication, and the scanners need it)
++
++| | memdiver | SenLoom | Runeforge | Grimoire |
++|---|---|---|---|---|
++| Pattern | `Pattern` (nibble masks, anchor byte). Slice matching is `pub(crate)`, so it cannot scan a file or buffer | `senloom-pattern` (651 LOC): nibble masks, memchr, `find_all`, `find_unique` | none | `grimoire-pattern` (449 LOC): byte + `??` only, bound to its own `PeImage`, `resolve_unique` fail-on-0-or-many policy |
++| PE parsing | goblin (exports only) | `senloom-pe` (1.1k LOC): PE32/PE32+, bounds-checked, exports/imports, works on file or copied memory | `detect::pe_sections` (header-only) | `grimoire-core/src/pe.rs` (439 LOC, PE32 only, file offsets) |
++
++### Hooking
++
++| | SenLoom `senloom-hook` (2.1k) | Grimoire `grimoire-hook` (5.1k, of which ~1.0k is the Warden shield) | hookrys (1.2k + 0.75k macros) |
++|---|---|---|---|
++| Architectures | x86 + x64, iced-x86 decode/encode | **i686 only** (`compile_error!` otherwise), iced decode only | x86 + x64, iced `code_asm` |
++| Relocation | Full: RIP-relative re-encoded, rel jmp/call/jcc re-encoded or via absolute slots, short jcc widened; rejects `ret`, loops, far branches, XBEGIN | None. Rejects ip-relative operands and control flow in the stolen bytes, max 32 stolen bytes | Naive (copies instructions) |
++| Trampoline memory | `VirtualAlloc` within ±2 GiB, relay jump for far detours | plain `alloc_exec`, detour must be reachable by `E9 rel32` | allocating / cave-finder strategies, Windows + Linux (`rustix`) |
++| Thread safety | Suspend all other threads, **redirect** IPs inside the stolen prologue into the trampoline, resume | Suspend, **abort** if any IP is inside the patched range (`ThreadBusy`) | none |
++| Lifecycle | `install`, `install_with(publish)` (publishes trampoline before threads resume), `uninstall`, `keep_alive` leak, per-target reservation | two-phase `prepare` then `activate`, `restore`, **hide/show** (put stock bytes back and reapply, no alloc/lock, for the Warden scan window), `degraded`, `flush_failed`, in-place `Hook::replace` code patches | RAII drop restores |
++| Ergonomics | raw addresses | raw addresses | `#[hook_gen]`, `create_hook!`, state-carrying hooks, strategy traits (`HookStrategy`, `TrampolineStrategy`) |
++| Quality | production, unit-tested planner on any host | production, host-testable via `TestWriter` | prototype: `println!` debug output in the library, `unwrap`s, `unsafe impl Send/Sync`, no rollback, no relocation guarantees |
++
++Grimoire's design doc considered `retour` and chose a hand-written engine; nothing uses an external hooking crate today.
++
++Callers: SenLoom has 14 detours, all `InlineHook::install_with` + `keep_alive` (input, menu, title, movie skip, render/D3D present, battle FSM). Grimoire hooks are anchor-resolved 3.3.5a client functions plus two in-place code patches.
++
++### Overlap summary
++
++- 3 hook engines, 3 pattern scanners (+ memdiver's), 4 PE parsers, 3 memory abstractions, 3 "write code with restored protection" implementations, 4 independent "read process memory of self via RPM" implementations.
++- Address types differ: `GuestAddress(u64)` (SenLoom), `u64` (Runeforge), `usize` (Grimoire hook), `Address(u64)` (memdiver).
++- Lint stances differ: memdiver-core and all Runeforge crates `forbid(unsafe_code)`; SenLoom/Grimoire allow unsafe with `undocumented_unsafe_blocks` denied. MSRVs 1.85 / 1.90 / 1.95 / 1.100.
++
++## 2. Recommended target architecture
++
++```
++memdiver workspace (existing repo)
++  memdiver-sys        OS mechanism (existing) + NEW: allocate/free executable memory (near-address)
++  memdiver-core       safe API (existing, forbid unsafe) + NEW public pattern/image/memory-trait modules
++  memdiver-local      NEW: unsafe in-process backend (guarded copy, direct reader, region cache)
++  memdiver-image      NEW (or module of core): PE/ELF header parsing over &[u8]
++  memdiver            facade, re-exports
++  memdiver-call       stays in its own repo, unchanged
++
++hook library (NEW repo, name TBD, section 4)
++  <hook>-plan         pure planner/relocator/trampoline builder, no OS, any-host tests (from senloom planner)
++  <hook>              Hook state machine + Windows/unix backends (alloc via memdiver, thread freeze, icache flush)
++  <hook>-macros       typed detour generation (from hookrys)
++```
++
++Dependency direction: hook library -> memdiver. Never the reverse. SenLoom, Runeforge, Grimoire -> both.
++
++### 2.1 memdiver additions (everything memory)
++
++1. **A public memory trait** in `memdiver-core`: `Memory` with `read`, `write`, `write_code`, `query(addr) -> Option<Region>`, `regions`, plus an extension trait for typed/pointer/C-string helpers (SenLoom's `MemoryExt`, memdiver's existing `read_value`/`read_c_string`/`resolve_pointer_chain` become provided methods). Implementors: `Process` (external), `LocalMemory` (in-process), `BufferMemory` (behind a `testing` feature; replaces SenLoom's `BufferMemory` and Runeforge's `FakeMemory` core).
++   Runeforge's `MemoryAccess` stays, but as a thin domain adapter (it carries `module_base`, `detected_build`, the 32-bit `validate_range`, `MAX_TRANSFER`); it is not game-agnostic and should not move. Its `MemdiverMemory` and Grimoire's two backends become small wrappers over the shared trait.
++2. **Public slice scanning on `Pattern`**: `matches_at`, `find_first`, `find_all`, `find_unique` over `&[u8]`. Today they are private, which is why SenLoom and Grimoire each wrote their own scanner. Take memchr anchoring from memdiver, `find_unique` policy and error type from SenLoom/Grimoire. Add `Pattern::exact`. Needed so offline tools (file on disk) and in-process scans share one implementation.
++3. **Image parsing** (`memdiver-image` or `core::image`): one bounds-checked PE32/PE32+ (and ELF, already via goblin) header parser over `&[u8]` that works for a file mapping and a copied memory region, with sections, RVA<->offset, exports, imports, data directories. Replaces `senloom-pe`, `grimoire-core::pe`, `runeforge-core::detect::pe_sections`. Open choice: keep goblin or adopt SenLoom's hand-rolled parser (see section 5).
++4. **`memdiver-local`** (unsafe allowed, kept out of the forbid-unsafe core): `LocalMemory` with a mode choice
++   - `ReadProcessMemory` on the current-process pseudo-handle (Grimoire `InProcessMemory`, SenLoom `ProcessMemory`),
++   - direct copy with a `VirtualQuery` region cache and lasting image bounds (Grimoire `DirectMemory`),
++   - i686 guarded copy with vectored exception handler (`guarded_copy.rs`; unique and valuable, motivated by Wine syscall cost per the comments in that file).
++   Plus raw typed `read_volatile`/`write_volatile` helpers so `movie_skip.rs`/`input_hook.rs` stop open-coding pointer pokes.
++5. **Allocation**: `alloc_executable_near(target, size)` and `free` in `memdiver-sys`, with a safe owning handle in `core`. The hook library needs it, and remote allocation (`VirtualAllocEx`/`mmap` via ptrace) is a natural pairing with `memdiver-call`.
++6. **Unify protection/region types**: SenLoom's `Protection` enum and `RegionInfo` are subsumed by memdiver's `Protection` bitflags and `Region`.
++7. Keep memdiver's invariants (no silent truncation, pinned handles, error with OS code). Add real integration tests for `LocalMemory` (fixture is already in `memdiver-integration-tests`; run on Linux native, and under Wine for i686/x86_64 Windows like memdiver-call does).
++
++### 2.2 What stays in the consumers
++
++- Runeforge: offsets, engine, unit/spell/player readers, `MemoryAccess` adapter, `validate_range`.
++- Grimoire: anchors (game-specific signature table), `grimoire-game` readers, build guard, Warden shield policy (`shield.rs`), injector/manual map, Lua bridge.
++- SenLoom: game profiles, `Image::from_process`, runtime, proxy DLL, injector.
++- DLL proxy/injector/manual-map (`senloom-proxy`, `grimoire-proxy`) are neither memory nor hooking. Out of scope; a later `loader` crate could unify them.
++
++## 3. Hooking library design
++
++Take the best of each rather than picking one:
++
++| Piece | Source | Reason |
++|---|---|---|
++| Planner / relocator / trampoline builder | SenLoom `planner.rs` (1.0k LOC, host-tested) | Only complete relocator; x86 + x64 |
++| Lifecycle state machine: `prepare` (no write), `activate`, `restore`, `hide`/`show`, `degraded`, `flush_failed`, in-place `replace` patches | Grimoire `engine.rs` | Needed by the Warden shield; also makes rollback explicit |
++| Thread handling as a pluggable policy: `Redirect` (SenLoom) or `Abort if busy` (Grimoire) or `None` (caller guarantees main thread) | both | Grimoire's shield forbids freezing inside the window; SenLoom needs redirect |
++| `install_with(publish)` semantics (trampoline published before threads resume) | SenLoom | Real race it already fixed |
++| Per-target reservation (no double hook) | SenLoom | |
++| Near allocation with relay jump for far detours | SenLoom + memdiver alloc | |
++| Linux/unix trampoline memory | hookrys | Host-testable real hooks on the dev machine |
++| Typed detour macros (`#[hook_gen]`, gateway + state) | hookrys-macros | Best ergonomics of the three; rewrite to drop `println!`, `unwrap`, add `catch_unwind` option (SenLoom review C1: 14 detours lack panic containment) |
++| `CodeWriter` trait + `TestWriter` | Grimoire | Lets the state machine be unit-tested on any host |
++
++Behavioural contract to preserve (these are regressions if lost):
++- Fail closed: any error leaves target bytes unchanged. Verified-original-bytes check for patches.
++- Reject rather than guess unrelocatable prologues.
++- `hide`/`show` must not allocate, lock, or freeze threads (Grimoire shield invariants).
++- Panic never unwinds into the game.
++- Hooks can be leaked for process lifetime (`keep_alive`) and uninstall retains the trampoline page.
++
++Platform matrix to commit to: Windows x86 and x64 (including under Wine/Proton, which is how every game here runs); Linux x86_64 for host testing. Everything else out of scope.
++
++## 4. Name
++
++`hookrys` already exists as the user's old prototype (unpublished; crates.io shows 404 for it). Options: reuse the name and repo as the shell for the new design (history shows 26 commits, last Dec 2025; I would keep the macros and discard the engine), or start fresh. Availability checked on crates.io (free): `hookwright`, `detourist`, `gancho`, `hookworm`, `hookdiver`, `detourer`, `rehook`. Taken: `grapnel`, `hookline`.
++
++## 5. Migration order and risks
++
++Order (each step independently shippable, per-commit blocking review as for the other projects):
++
++1. memdiver: public `Pattern` slice scanning + `find_unique`; port SenLoom/Grimoire pattern test vectors. Release 0.4.
++2. memdiver: image parser (decide goblin vs hand-rolled first); port `senloom-pe` tests.
++3. memdiver: `Memory` trait, `BufferMemory`, typed ext; `Process` implements it.
++4. memdiver: `memdiver-local` with all three Grimoire/SenLoom modes + Wine-run integration tests.
++5. memdiver: executable allocation API.
++6. Hook library: planner first (copy SenLoom planner with tests), then state machine, then Windows backend over memdiver, then macros.
++7. Migrate consumers one at a time behind their existing interfaces so diffs stay mechanical: SenLoom first (it already has the cleanest `MemoryAccess` boundary: 13 files use `senloom_memory`), then Runeforge's `runeforge-wow` adapter, then Grimoire (97 `MemoryAccess` references, the 1.0k-line shield, the strictest invariants). Delete `senloom-memory`, `senloom-pe`, `senloom-pattern`, `senloom-hook`, `grimoire-pattern`, `grimoire-hook` engine/platform, `grimoire-core::pe` only after live validation of each game/client.
++
++Risks and unknowns:
++
++- **Uncommitted work** in SenLoom (22 files) and Grimoire (23 files). Migration must start from committed state; the Grimoire handoff rule is main-only commits with review per commit.
++- **Grimoire stealth builds.** `grimoire-core/build.rs` generates a compile-time identity for the stealth distributions. A shared published library adds fixed symbol names, panic/error strings, and an identifiable code pattern (`guarded_copy` asm, hook trampoline shape) to those builds. I did not verify how much this matters for the Warden threat model; it needs an explicit decision (feature flag that strips strings and avoids public crate fingerprints, or keep stealth-only code inside Grimoire) before step 7 for Grimoire.
++- **Performance.** Grimoire documents that a syscall per read is too slow under Wine for the object manager, which is why `DirectMemory` and the guarded copy exist. The trait must stay zero-cost for hot loops (generic or `read_into` with caller buffers, no `Vec` per read), otherwise Grimoire cannot adopt it.
++- **i686 correctness.** Grimoire's code is `compile_error!` on non-x86; both new libraries must keep i686-pc-windows-msvc/gnu in CI (memdiver-call already runs i686 tests under Wine).
++- **`forbid(unsafe_code)`.** Runeforge forbids unsafe everywhere; all unsafe must stay behind memdiver-sys/local and the hook backend, which is the intended split.
++- **memdiver-call** pins `memdiver = "0.3"`; the new minor must not break it (public additions only, or bump both in lockstep).
++- Grimoire consumes Runeforge by path with a pinned rev; the dependency graph is Grimoire -> Runeforge -> memdiver, so memdiver releases must propagate through Runeforge first. Use `[patch.crates-io]` to path/git during development.
++- Version/MSRV skew (1.85 to 1.100): pick the lowest the libraries can support; consumers are higher so this is not a blocker.
++
++## 6. Decisions needed from you
++
++1. Hook library name, and whether it reuses the `hookrys` repo or starts fresh.
++2. PE parsing: keep goblin in memdiver, or move to the hand-rolled bounds-checked parser from `senloom-pe`.
++3. `memdiver-local` as a separate crate (recommended, keeps core `forbid(unsafe_code)`), or inside `memdiver-sys`.
++4. Grimoire stealth: shared libraries allowed in stealth builds, or keep that code vendored/feature-gated.
++5. `external-memory-whale`: archive it (recommended) or mine it for anything first.
++6. Linux-native hooking in scope for v1 (needed for host tests only) or Windows-only first.
+diff --git a/memdiver-inject-sys/Cargo.toml b/memdiver-inject-sys/Cargo.toml
+new file mode 100644
+index 0000000..2b63d3a
+--- /dev/null
++++ b/memdiver-inject-sys/Cargo.toml
+@@ -0,0 +1,19 @@
++[package]
++name = "memdiver-inject-sys"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++authors.workspace = true
++description = "Unsafe platform mechanism for memdiver-inject"
++keywords.workspace = true
++categories.workspace = true
++readme = "README.md"
++documentation = "https://docs.rs/memdiver-inject-sys"
++
++[lib]
++name = "memdiver_inject_sys"
++path = "src/lib.rs"
++
++[lints]
++workspace = true
+diff --git a/memdiver-inject-sys/README.md b/memdiver-inject-sys/README.md
+new file mode 100644
+index 0000000..bc11875
+--- /dev/null
++++ b/memdiver-inject-sys/README.md
+@@ -0,0 +1,7 @@
++# memdiver-inject-sys
++
++Unsafe platform mechanism for [`memdiver-inject`](https://docs.rs/memdiver-inject):
++remote-thread execution and i686 thread hijacking. Part of the
++[`memdiver-call`](https://github.com/mztikk/memdiver-call) workspace.
++
++Under construction — the API is not stable yet.
+diff --git a/memdiver-inject-sys/src/lib.rs b/memdiver-inject-sys/src/lib.rs
+new file mode 100644
+index 0000000..f3574bf
+--- /dev/null
++++ b/memdiver-inject-sys/src/lib.rs
+@@ -0,0 +1,15 @@
++//! Unsafe platform mechanism for [`memdiver-inject`](https://docs.rs/memdiver-inject).
++//!
++//! This crate owns the thread-control mechanics injection needs beyond a plain
++//! remote call: remote-thread execution (`CreateRemoteThread`) and i686 thread
++//! hijacking with a generated trampoline. It deliberately contains no
++//! injection policy; `memdiver-inject` validates and orchestrates, this crate
++//! performs the platform calls.
++//!
++//! Every `unsafe` block carries a `// SAFETY:` comment naming the invariant it
++//! relies on. Errors keep the raw OS error code and operation context.
++//!
++//! # Status
++//!
++//! Under construction (extraction work package 3, task `inj-i3-windows-mechanism`
++//! and later). The public API is not stable yet.
+diff --git a/memdiver-inject/Cargo.toml b/memdiver-inject/Cargo.toml
+new file mode 100644
+index 0000000..0c51ab9
+--- /dev/null
++++ b/memdiver-inject/Cargo.toml
+@@ -0,0 +1,18 @@
++[package]
++name = "memdiver-inject"
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++authors.workspace = true
++description = "PE manual mapping and DLL injection into another local process on Windows"
++keywords.workspace = true
++categories.workspace = true
++readme = "README.md"
++documentation = "https://docs.rs/memdiver-inject"
++
++[lib]
++path = "src/lib.rs"
++
++[lints]
++workspace = true
+diff --git a/memdiver-inject/README.md b/memdiver-inject/README.md
+new file mode 100644
+index 0000000..8f3c8ab
+--- /dev/null
++++ b/memdiver-inject/README.md
+@@ -0,0 +1,7 @@
++# memdiver-inject
++
++Safe API for PE manual mapping and DLL injection into another local process on
++Windows. Part of the [`memdiver-call`](https://github.com/mztikk/memdiver-call)
++workspace; see its README for the feature matrix, safety notes and testing.
++
++Under construction — the API is not stable yet.
+diff --git a/memdiver-inject/src/lib.rs b/memdiver-inject/src/lib.rs
+new file mode 100644
+index 0000000..e59505d
+--- /dev/null
++++ b/memdiver-inject/src/lib.rs
+@@ -0,0 +1,20 @@
++//! PE manual mapping and DLL injection into another local process on Windows.
++//!
++//! This crate is the safe API half of the injection layer of the
++//! `memdiver-call` workspace: it orchestrates `LoadLibrary` and explicit
++//! manual-map injection on top of the published `memdiver` facade for all
++//! memory, process and module work, `memdiver-image` for PE parsing, and
++//! `memdiver-call` where a plain remote call is enough. All FFI and thread
++//! control lives in `memdiver-inject-sys`; this crate is
++//! `#![forbid(unsafe_code)]`.
++//!
++//! Injection is invasive: it executes code inside the target and can corrupt
++//! it. The crate never validates a DLL's behaviour, only its structure. Tests
++//! run exclusively against fixture processes started by the tests.
++//!
++//! # Status
++//!
++//! Under construction (extraction work package 3, tasks `inj-i2-mapping-core`
++//! and later). The public API is not stable yet.
++
++#![forbid(unsafe_code)]
+diff --git a/reports/inj-i0-setup/verification.txt b/reports/inj-i0-setup/verification.txt
+new file mode 100644
+index 0000000..2cc8426
+--- /dev/null
++++ b/reports/inj-i0-setup/verification.txt
+@@ -0,0 +1,58 @@
++Task: inj-i0-setup (memdiver-inject-development I0, setup)
++Tree: /home/user/repos/memdiver-call (working tree at snapshot time)
++Revision: second snapshot after the first review's MINOR findings were fixed.
++
++Discovery / tooling verification
++--------------------------------
++- git status --short before task work: only the owner-installed review tooling
++  (.agents/ .claude/ .hermes/ .kimi-code/ .omp/ scripts/), named in the task's
++  FIRST_MESSAGE as already installed; preserved and committed by this task.
++- Canonical skills parse (YAML frontmatter via PyYAML): .agents/skills/
++  extraction-migration, extraction-review-gate, extraction-reviewer,
++  memdiver-inject-development -> OK (name+description keys).
++- Reviewer agent .agents/agents/extraction-reviewer.md parses
++  (name, description, whenToUse, override, tools) -> OK.
++- Tool-specific entries under .claude/ .omp/ .kimi-code/ .hermes/ are symlinks
++  into .agents/; all resolve.
++- hermes skills trust /home/user/repos/memdiver-call -> "Already trusted";
++  8 project skills load in sessions inside this repo.
++
++Commands run on the final tree
++------------------------------
++- just check (fmt-check + clippy --all-features + test + doc-test + doc):
++  PASS. cargo test --workspace: 16 + 39 unit tests, 21 integration tests,
++  2 doc tests, 0 failures. RUSTDOCFLAGS="-D warnings" cargo doc: PASS.
++- just windows-check (x86_64-pc-windows-gnu, i686-pc-windows-gnu): PASS.
++- just windows-clippy (both Windows targets, -D warnings): PASS.
++- just wine-test (WINEDEBUG=-all, workspace-local prefixes):
++  x86_64-pc-windows-gnu (WINEPREFIX=$PWD/.wine-x64):
++  test result: ok. 16 passed (memdiver-call unit), 39 passed
++  (memdiver-call-sys unit), 20 passed (memdiver-call-tests integration),
++  2 passed (doc tests); all suites 0 failed, 0 ignored.
++  i686-pc-windows-gnu (WINEPREFIX=$PWD/.wine-wow64):
++  test result: ok. 16 passed (memdiver-call unit), 39 passed
++  (memdiver-call-sys unit), 21 passed (memdiver-call-tests integration),
++  2 passed (doc tests); all suites 0 failed, 0 ignored.
++  (The i686 integration suite has 21 tests vs 20 on x86_64; the extra test is
++  the x86-only calling-convention case.)
++- cargo package --list -p memdiver-call: 12 files listed.
++  cargo package --list -p memdiver-call-sys: 18 files listed.
++  Run with --allow-dirty because the reviewed change is uncommitted at
++  verification time; CI runs the same commands on a clean tree.
++- Dependency claim checked (review finding 3): memdiver 0.4.0 exists on
++  crates.io, verified 2026-11-29 against the crates.io sparse index:
++  "0.4.0", cksum 7727cc116997fbc3..., yanked=false,
++  published 2026-11-29T20:18:45Z by mztikk. DL-002's publication claim is
++  backed by this record; task inj-i0b will re-verify before pinning
++  memdiver = "0.4".
++- Pre-existing manifest warnings (not introduced by this task, left untouched):
++  cargo::unused_workspace_package_fields for workspace.package.repository and
++  workspace.package.description; cargo::unused_dependencies for
++  memdiver-call-tests's memdiver-call dependency on non-Linux targets.
++
++Not run
++-------
++- The opt-in native-Linux -> Wine-32-bit suite (wine32-tests): not required for
++  I0 (no call-mechanism change); unchanged code.
++- MSRV 1.85 toolchain not installed locally; CI runs the MSRV job (unchanged
++  workflow).
+diff --git a/scripts/review-snapshot.sh b/scripts/review-snapshot.sh
+new file mode 100755
+index 0000000..27bbe5a
+--- /dev/null
++++ b/scripts/review-snapshot.sh
+@@ -0,0 +1,104 @@
++#!/usr/bin/env bash
++# Review snapshot helper for the blocking independent review gate.
++#
++#   scripts/review-snapshot.sh snapshot <task-id>   stage everything, write the read-only snapshot, print its SHA-256
++#   scripts/review-snapshot.sh check <task-id>      prove the staged diff equals the reviewed snapshot
++#
++# Task ids are lowercase letters, digits and hyphens. The snapshot lives at
++# reports/reviews/<task-id>.diff; the review record at reports/reviews/<task-id>.md.
++set -euo pipefail
++
++cmd="${1:-}"
++id="${2:-}"
++if [[ -z "$cmd" || -z "$id" || ! "$id" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
++    echo "usage: $0 snapshot|check <task-id>   (task-id: [a-z0-9-]+)" >&2
++    exit 2
++fi
++
++dir="reports/reviews"
++snap="$dir/$id.diff"
++rec="$dir/$id.md"
++excludes=(":(exclude)$snap" ":(exclude)$rec")
++
++# The diff under review: everything staged except this task's own snapshot and record.
++review_diff() {
++    git diff --cached --no-color --no-ext-diff -- . "${excludes[@]}"
++}
++
++case "$cmd" in
++snapshot)
++    mkdir -p "$dir"
++    if [[ -e "$snap" ]]; then
++        chmod u+w "$snap"
++        rm -f "$snap"
++    fi
++    git add -A -- . "${excludes[@]}"
++    tmp="$(mktemp)"
++    trap 'rm -f "$tmp"' EXIT
++    review_diff >"$tmp"
++    if [[ ! -s "$tmp" ]]; then
++        echo "nothing staged to review" >&2
++        exit 1
++    fi
++
++    # Secret scan over added lines (from a file: no pipe, so pipefail/SIGPIPE cannot hide a match).
++    if grep -aE '^\+' "$tmp" | grep -aE \
++        'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(token|secret|password|api[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9+/_-]{20,}["'"'"']' >/dev/null; then
++        echo "secret scan failed: a staged line looks like a credential" >&2
++        exit 1
++    fi
++
++    {
++        echo "# review snapshot: $id"
++        echo "# base commit: $(git rev-parse HEAD 2>/dev/null || echo none)"
++        echo "# branch: $(git rev-parse --abbrev-ref HEAD)"
++        echo
++        echo "## changed files (status)"
++        git diff --cached --name-status -- . "${excludes[@]}"
++        echo
++        echo "## binaries and lockfiles (sha256 of the staged blob)"
++        while IFS=$'\t' read -r added removed path; do
++            case "$path" in
++            *Cargo.lock | *package-lock.json | *pnpm-lock.yaml | *yarn.lock) kind=lockfile ;;
++            *) if [[ "$added" == "-" && "$removed" == "-" ]]; then kind=binary; else continue; fi ;;
++            esac
++            printf '%s  %s  (%s)\n' "$(git show ":$path" | sha256sum | cut -d' ' -f1)" "$path" "$kind"
++        done < <(git diff --cached --numstat -- . "${excludes[@]}")
++        echo
++        echo "## dependency changes (Cargo manifests and lockfiles, added/removed lines)"
++        git diff --cached -U0 --no-color -- '*Cargo.toml' '*Cargo.lock' ":(exclude)$snap" |
++            grep -aE '^[+-][^+-]' || echo "(none)"
++        echo
++        echo "## unsafe delta (added/removed lines mentioning unsafe)"
++        grep -aE '^[+-]([^+-].*)?\bunsafe\b' "$tmp" || echo "(none)"
++        echo
++        echo "### BEGIN DIFF"
++        cat "$tmp"
++        echo "### END DIFF"
++    } >"$snap"
++    chmod a-w "$snap"
++    git add -f -- "$snap"
++    echo "snapshot: $snap"
++    echo "sha256:   $(sha256sum "$snap" | cut -d' ' -f1)"
++    ;;
++check)
++    [[ -e "$snap" ]] || {
++        echo "missing snapshot $snap" >&2
++        exit 1
++    }
++    # Compare the staged diff with the diff embedded in the snapshot.
++    embedded="$(sed -n '/^### BEGIN DIFF$/,/^### END DIFF$/p' "$snap" | sed '1d;$d')"
++    current="$(review_diff)"
++    if [[ "$embedded" != "$current" ]]; then
++        echo "FAIL: staged diff differs from the reviewed snapshot $snap" >&2
++        exit 1
++    fi
++    echo "ok: staged diff equals $snap"
++    echo "sha256: $(sha256sum "$snap" | cut -d' ' -f1)"
++    [[ -e "$rec" ]] || echo "warning: review record $rec does not exist yet" >&2
++    ;;
++*)
++    echo "unknown command $cmd" >&2
++    exit 2
++    ;;
++esac
+### END DIFF

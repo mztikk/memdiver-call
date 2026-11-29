@@ -1,0 +1,58 @@
+Task: inj-i0-setup (memdiver-inject-development I0, setup)
+Tree: /home/user/repos/memdiver-call (working tree at snapshot time)
+Revision: second snapshot after the first review's MINOR findings were fixed.
+
+Discovery / tooling verification
+--------------------------------
+- git status --short before task work: only the owner-installed review tooling
+  (.agents/ .claude/ .hermes/ .kimi-code/ .omp/ scripts/), named in the task's
+  FIRST_MESSAGE as already installed; preserved and committed by this task.
+- Canonical skills parse (YAML frontmatter via PyYAML): .agents/skills/
+  extraction-migration, extraction-review-gate, extraction-reviewer,
+  memdiver-inject-development -> OK (name+description keys).
+- Reviewer agent .agents/agents/extraction-reviewer.md parses
+  (name, description, whenToUse, override, tools) -> OK.
+- Tool-specific entries under .claude/ .omp/ .kimi-code/ .hermes/ are symlinks
+  into .agents/; all resolve.
+- hermes skills trust /home/user/repos/memdiver-call -> "Already trusted";
+  8 project skills load in sessions inside this repo.
+
+Commands run on the final tree
+------------------------------
+- just check (fmt-check + clippy --all-features + test + doc-test + doc):
+  PASS. cargo test --workspace: 16 + 39 unit tests, 21 integration tests,
+  2 doc tests, 0 failures. RUSTDOCFLAGS="-D warnings" cargo doc: PASS.
+- just windows-check (x86_64-pc-windows-gnu, i686-pc-windows-gnu): PASS.
+- just windows-clippy (both Windows targets, -D warnings): PASS.
+- just wine-test (WINEDEBUG=-all, workspace-local prefixes):
+  x86_64-pc-windows-gnu (WINEPREFIX=$PWD/.wine-x64):
+  test result: ok. 16 passed (memdiver-call unit), 39 passed
+  (memdiver-call-sys unit), 20 passed (memdiver-call-tests integration),
+  2 passed (doc tests); all suites 0 failed, 0 ignored.
+  i686-pc-windows-gnu (WINEPREFIX=$PWD/.wine-wow64):
+  test result: ok. 16 passed (memdiver-call unit), 39 passed
+  (memdiver-call-sys unit), 21 passed (memdiver-call-tests integration),
+  2 passed (doc tests); all suites 0 failed, 0 ignored.
+  (The i686 integration suite has 21 tests vs 20 on x86_64; the extra test is
+  the x86-only calling-convention case.)
+- cargo package --list -p memdiver-call: 12 files listed.
+  cargo package --list -p memdiver-call-sys: 18 files listed.
+  Run with --allow-dirty because the reviewed change is uncommitted at
+  verification time; CI runs the same commands on a clean tree.
+- Dependency claim checked (review finding 3): memdiver 0.4.0 exists on
+  crates.io, verified 2026-11-29 against the crates.io sparse index:
+  "0.4.0", cksum 7727cc116997fbc3..., yanked=false,
+  published 2026-11-29T20:18:45Z by mztikk. DL-002's publication claim is
+  backed by this record; task inj-i0b will re-verify before pinning
+  memdiver = "0.4".
+- Pre-existing manifest warnings (not introduced by this task, left untouched):
+  cargo::unused_workspace_package_fields for workspace.package.repository and
+  workspace.package.description; cargo::unused_dependencies for
+  memdiver-call-tests's memdiver-call dependency on non-Linux targets.
+
+Not run
+-------
+- The opt-in native-Linux -> Wine-32-bit suite (wine32-tests): not required for
+  I0 (no call-mechanism change); unchanged code.
+- MSRV 1.85 toolchain not installed locally; CI runs the MSRV job (unchanged
+  workflow).

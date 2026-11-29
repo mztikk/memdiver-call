@@ -92,6 +92,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "memdiver-inject"
+version = "0.3.0"
+
+[[package]]
+name = "memdiver-inject-sys"
+version = "0.3.0"
+
+[[package]]
 name = "memdiver-sys"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
