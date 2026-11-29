@@ -1,0 +1,65 @@
+Task: inj-i0b-memdiver-04 (memdiver-inject-development I0b)
+Tree: /home/user/repos/memdiver-call
+
+Change
+------
+- Workspace Cargo.toml: workspace.package.version 0.3.0 -> 0.4.0;
+  workspace.dependencies memdiver = "0.3" -> "0.4";
+  memdiver-call / memdiver-call-sys path deps 0.3.0 -> 0.4.0.
+- memdiver-call/CHANGELOG.md, memdiver-call-sys/CHANGELOG.md: 0.4.0 entries.
+- AGENTS.md: the two MINOR waivers from the inj-i0-setup review are fixed here
+  as committed in that record ("Gimoire" -> "Grimoire"; Layout line for
+  memdiver-inject-tests/ annotated "(planned, created in inj-i4-tests)").
+- docs/extraction/DECISION_LOG.md: DL-003 (wine32 harness fixture lookup on
+  the per-unit artifact layout; workaround and follow-up).
+- STATUS.md: progress update.
+- No source changes in memdiver-call, memdiver-call-sys or memdiver-call-tests:
+  the published memdiver 0.4 facade is API-compatible for every item this
+  workspace uses (Address, Process, RegionMap, PointerWidth, Error variants
+  ProcessNotFound/ProcessChanged, OsError/OsErrorKind, Module).
+
+Dependency verification
+-----------------------
+- Before pinning, memdiver 0.4.0 was confirmed on the crates.io sparse index
+  (2026-11-29): vers 0.4.0, cksum
+  7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef,
+  yanked=false, published 2026-11-29T20:18:45Z by mztikk. The pin resolves
+  from the registry; no [patch.crates-io] or path override is used or
+  committed. Cargo.lock now pins memdiver/memdiver-core/memdiver-sys 0.4.0 and
+  adds memdiver-image 0.4.0 and memdiver-local 0.4.0; cargo tree -d reports no
+  duplicate versions.
+
+Commands run on the final tree
+------------------------------
+- just check (fmt-check + clippy --all-features -D warnings + test + doc-test +
+  doc): PASS.
+- just windows-check (x86_64-pc-windows-gnu, i686-pc-windows-gnu): PASS.
+- just windows-clippy (both Windows targets, -D warnings): PASS.
+- just wine-test (WINEDEBUG=-all, workspace-local prefixes):
+  x86_64-pc-windows-gnu (WINEPREFIX=$PWD/.wine-x64):
+  test result: ok. 16 passed (memdiver-call unit), 39 passed
+  (memdiver-call-sys unit), 20 passed (integration), 2 passed (doc);
+  0 failed everywhere.
+  i686-pc-windows-gnu (WINEPREFIX=$PWD/.wine-wow64):
+  test result: ok. 16 passed (memdiver-call unit), 39 passed
+  (memdiver-call-sys unit), 21 passed (integration), 2 passed (doc);
+  0 failed everywhere.
+- Opt-in wine32 suite (prerequisites present: Wine, MinGW, i686 fixture built
+  with `cargo build -p memdiver-call-tests --target i686-pc-windows-gnu --bin
+  memdiver-call-fixture`):
+  MEMDIVER_CALL_WINE32_FIXTURE=$PWD/target/i686-pc-windows-gnu/debug/memdiver-call-fixture.exe
+  WINEPREFIX=$PWD/target/wine32-test-prefix WINEDEBUG=-all
+  cargo test -p memdiver-call-tests --features wine32-tests --test wine32
+  -- --test-threads=1
+  -> test result: ok. 13 passed; 0 failed; 0 ignored.
+  The env override is needed because of the harness lookup quirk recorded in
+  DL-003 (auto-discovery mislocates the fixture on this toolchain's per-unit
+  artifact layout; pre-existing, not caused by this bump).
+- cargo package --list --allow-dirty -p memdiver-call: 12 files.
+  cargo package --list --allow-dirty -p memdiver-call-sys: 18 files.
+- cargo tree -d: no duplicate versions.
+
+Not run
+-------
+- MSRV 1.85 toolchain not installed locally; CI runs the MSRV job.
+- x86_64-pc-windows-msvc / i686-pc-windows-msvc (native Windows): CI only.

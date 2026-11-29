@@ -1,0 +1,386 @@
+# review snapshot: inj-i0b-memdiver-04
+# base commit: 7a2814a4ae5754341241cc22a6cb539c175f9634
+# branch: main
+
+## changed files (status)
+M	AGENTS.md
+M	Cargo.lock
+M	Cargo.toml
+M	STATUS.md
+M	docs/extraction/DECISION_LOG.md
+M	memdiver-call-sys/CHANGELOG.md
+M	memdiver-call/CHANGELOG.md
+A	reports/inj-i0b-memdiver-04/verification.txt
+
+## binaries and lockfiles (sha256 of the staged blob)
+62d4630d62ca46a2284e0ad510338d9e35e4e59e9ed6a7f91456847a7b5c206a  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
+-version = "0.3.0"
++version = "0.4.0"
+-checksum = "5e26d103fcf8dd7e371a973cd32ee5db07b6008c251fd959c6f215027f5aadd5"
++checksum = "7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef"
++ "memdiver-image",
++ "memdiver-local",
+-version = "0.3.0"
++version = "0.4.0"
+-version = "0.3.0"
++version = "0.4.0"
+-version = "0.3.0"
++version = "0.4.0"
+-checksum = "a26cdfd940f4fb494e65a2f42f3e574b7f3734b5148c3ae368dbdb3239dac41c"
++checksum = "e7b51b9c1720c72149b2dd91c24fdb50b285bf0d24e5da58c3ead3652a10a3b1"
++ "memdiver-image",
++[[package]]
++name = "memdiver-image"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "05d62c60577d702bb7fef3f3bfdfde5caab4545e81240b3dbc44d762cd73310e"
++dependencies = [
++ "thiserror",
++]
+-version = "0.3.0"
++version = "0.4.0"
+-version = "0.3.0"
++version = "0.4.0"
++[[package]]
++name = "memdiver-local"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7000a59518738eff3263f9c265d18d60baf68850f9b39cc9eccb1d997b9e667c"
++dependencies = [
++ "bytemuck",
++ "memdiver-core",
++ "memdiver-sys",
++ "windows-sys",
++]
+-version = "0.3.0"
++version = "0.4.0"
+-checksum = "8ec055c1fb490a9579912639e886625a896e3dce3f84357620cc3c4df3b022ab"
++checksum = "88f851e6cbeccc83e77323ea26252558583f007e96883feaaea81c5a8f899d8f"
+-version = "0.3.0"
++version = "0.4.0"
+-memdiver = "0.3"
+-memdiver-call = { version = "0.3.0", path = "memdiver-call" }
+-memdiver-call-sys = { version = "0.3.0", path = "memdiver-call-sys" }
++memdiver = "0.4"
++memdiver-call = { version = "0.4.0", path = "memdiver-call" }
++memdiver-call-sys = { version = "0.4.0", path = "memdiver-call-sys" }
+
+## unsafe delta (added/removed lines mentioning unsafe)
+(none)
+
+### BEGIN DIFF
+diff --git a/AGENTS.md b/AGENTS.md
+index 48c1c3a..f82b832 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -13,7 +13,8 @@ memdiver-call-sys/      Unsafe platform mechanism (all FFI lives here)
+ memdiver-call-tests/    Fixture binary and end-to-end tests (publish = false)
+ memdiver-inject/        Safe injection API crate (#![forbid(unsafe_code)])
+ memdiver-inject-sys/    Unsafe injection mechanism (thread hijack FFI)
+-memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false)
++memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false;
++                       planned, created in inj-i4-tests)
+ docs/                   Design notes, briefs, reviews, docs/extraction/ contract
+ scripts/                Review snapshot helper
+ ```
+@@ -116,5 +117,5 @@ the read-only `extraction-reviewer` subagent, fix every BLOCKER/MAJOR, write
+ `reports/reviews/<task-id>.md`, `just snapshot-check <task-id>`, commit, push
+ to `origin main`. No record, no commit. Work on `main` only; commit messages
+ are `<area>: <summary>` with the plan section, task id and review id in the
+-body. Gimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
++body. Grimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
+ fixtures; ported code moves with its tests.
+diff --git a/Cargo.lock b/Cargo.lock
+index 361cc2b..a19552b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -45,16 +45,18 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+ 
+ [[package]]
+ name = "memdiver"
+-version = "0.3.0"
++version = "0.4.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5e26d103fcf8dd7e371a973cd32ee5db07b6008c251fd959c6f215027f5aadd5"
++checksum = "7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef"
+ dependencies = [
+  "memdiver-core",
++ "memdiver-image",
++ "memdiver-local",
+ ]
+ 
+ [[package]]
+ name = "memdiver-call"
+-version = "0.3.0"
++version = "0.4.0"
+ dependencies = [
+  "memdiver",
+  "memdiver-call-sys",
+@@ -62,7 +64,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-call-sys"
+-version = "0.3.0"
++version = "0.4.0"
+ dependencies = [
+  "libc",
+  "memdiver",
+@@ -80,30 +82,52 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-core"
+-version = "0.3.0"
++version = "0.4.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a26cdfd940f4fb494e65a2f42f3e574b7f3734b5148c3ae368dbdb3239dac41c"
++checksum = "e7b51b9c1720c72149b2dd91c24fdb50b285bf0d24e5da58c3ead3652a10a3b1"
+ dependencies = [
+  "bytemuck",
+  "goblin",
+  "memchr",
++ "memdiver-image",
+  "memdiver-sys",
+  "thiserror",
+ ]
+ 
++[[package]]
++name = "memdiver-image"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "05d62c60577d702bb7fef3f3bfdfde5caab4545e81240b3dbc44d762cd73310e"
++dependencies = [
++ "thiserror",
++]
++
+ [[package]]
+ name = "memdiver-inject"
+-version = "0.3.0"
++version = "0.4.0"
+ 
+ [[package]]
+ name = "memdiver-inject-sys"
+-version = "0.3.0"
++version = "0.4.0"
++
++[[package]]
++name = "memdiver-local"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7000a59518738eff3263f9c265d18d60baf68850f9b39cc9eccb1d997b9e667c"
++dependencies = [
++ "bytemuck",
++ "memdiver-core",
++ "memdiver-sys",
++ "windows-sys",
++]
+ 
+ [[package]]
+ name = "memdiver-sys"
+-version = "0.3.0"
++version = "0.4.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8ec055c1fb490a9579912639e886625a896e3dce3f84357620cc3c4df3b022ab"
++checksum = "88f851e6cbeccc83e77323ea26252558583f007e96883feaaea81c5a8f899d8f"
+ dependencies = [
+  "bitflags",
+  "libc",
+diff --git a/Cargo.toml b/Cargo.toml
+index 1fa38e8..bdfb075 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -9,7 +9,7 @@ members = [
+ resolver = "3"
+ 
+ [workspace.package]
+-version = "0.3.0"
++version = "0.4.0"
+ edition = "2024"
+ rust-version = "1.85"
+ license = "MIT OR Apache-2.0"
+@@ -21,9 +21,9 @@ categories = ["os", "api-bindings", "development-tools::debugging"]
+ 
+ [workspace.dependencies]
+ libc = "0.2"
+-memdiver = "0.3"
+-memdiver-call = { version = "0.3.0", path = "memdiver-call" }
+-memdiver-call-sys = { version = "0.3.0", path = "memdiver-call-sys" }
++memdiver = "0.4"
++memdiver-call = { version = "0.4.0", path = "memdiver-call" }
++memdiver-call-sys = { version = "0.4.0", path = "memdiver-call-sys" }
+ windows-sys = { version = "0.59", default-features = false }
+ 
+ [workspace.lints.rust]
+diff --git a/STATUS.md b/STATUS.md
+index 3e37fd6..e266511 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,13 +1,17 @@
+ # Extraction status
+ 
+-- Previous pushed commit: none (first commit of work package 3).
+-- Previous review task: none yet.
+-- Current phase: I0 (`inj-i0-setup`) — setup: AGENTS.md, contract docs, review
+-  tooling, Justfile, workspace members for `memdiver-inject`/`memdiver-inject-sys`.
+-- Completed phases: (none).
++- Previous pushed commit: `7a2814a` (`inject: set up memdiver-inject workspace
++  members and extraction tooling`).
++- Previous review task: `inj-i0-setup` (APPROVED, two snapshots; two MINOR
++  waivers carried into this commit's diff and named in its record).
++- Current phase: I0b (`inj-i0b-memdiver-04`) — move `memdiver-call` and
++  `memdiver-call-sys` to published memdiver 0.4.0, bump to 0.4.0, keep every
++  test passing.
++- Completed phases: I0 (`inj-i0-setup`).
+ - Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
+   fixtures; every commit requires a blocking extraction review
+   (`extraction-review-gate`); nothing is published — the owner publishes in the
+   order memdiver 0.4 (done) → memdiver-call 0.4 → memdiver-inject 0.4
+   (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only against
+-  fixture processes started by the tests.
++  fixture processes started by the tests. DL-003: the wine32 suite is run with
++  `MEMDIVER_CALL_WINE32_FIXTURE` until its harness lookup is fixed.
+diff --git a/docs/extraction/DECISION_LOG.md b/docs/extraction/DECISION_LOG.md
+index a22a553..e671c2e 100644
+--- a/docs/extraction/DECISION_LOG.md
++++ b/docs/extraction/DECISION_LOG.md
+@@ -39,3 +39,26 @@ the owner; no local path override is needed and none is committed) and bump to
+ Rationale: Runeforge depends on `memdiver-call` and will move to memdiver 0.4;
+ the memdiver-call 0.4 release must exist before Runeforge's migration can pin
+ it. This task prepares the releases and never publishes.
++
++## DL-003 — wine32 harness fixture discovery on the per-unit artifact layout (task `inj-i0b-memdiver-04`)
++
++Discovered during `inj-i0b-memdiver-04`, recorded per the extraction-migration
++rule that discovered fixes are not mixed into a migration commit.
++
++Finding: `memdiver-call-tests/tests/wine32.rs::target_directory()` walks three
++parents up from `std::env::current_exe()`, assuming the classic
++`<target>/<profile>/deps/<bin>` artifact layout. The toolchain installed here
++(rustc/cargo 1.100) places test binaries under
++`<target>/<profile>/build/<package>/<hash>/out/<bin>` (there is no
++`target/debug/deps`), so the walk resolves to
++`target/debug/build/memdiver-call-tests` and the built-in fixture lookup fails
++("missing 32-bit fixture"). This predates the memdiver 0.4 bump and is not
++caused by it; the native `tests/remote_call.rs` suite is unaffected because its
++fixture locator falls back to the compile-time `CARGO_BIN_EXE_*` path.
++
++Decision: for this task the opt-in suite is run with the documented
++`MEMDIVER_CALL_WINE32_FIXTURE` environment override (the suite's own extension
++point for fixture location), which makes all 13 tests pass; no harness code is
++changed here. The harness lookup deserves a small dedicated fix (prefer the
++override, then the parent-layout walk with the per-unit layout handled) in a
++separate reviewed commit; owner follow-up.
+diff --git a/memdiver-call-sys/CHANGELOG.md b/memdiver-call-sys/CHANGELOG.md
+index 295845a..a8523f5 100644
+--- a/memdiver-call-sys/CHANGELOG.md
++++ b/memdiver-call-sys/CHANGELOG.md
+@@ -4,6 +4,14 @@ All notable changes to `memdiver-call-sys` are documented here. The format
+ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
+ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.4.0] - 2026-11-29
++
++### Changed
++
++- Upgrade the `memdiver` dependency from 0.3 to 0.4.0. The backend uses only the
++  stable `Process`, `Address`, and `RegionMap` facade; no source changes were
++  needed, and the public `memdiver-call-sys` API is unchanged.
++
+ ## [0.3.0] - 2026-11-09
+ 
+ ### Changed
+diff --git a/memdiver-call/CHANGELOG.md b/memdiver-call/CHANGELOG.md
+index 5cf9fb8..9ed5180 100644
+--- a/memdiver-call/CHANGELOG.md
++++ b/memdiver-call/CHANGELOG.md
+@@ -4,6 +4,17 @@ All notable changes to `memdiver-call` are documented here. The format follows
+ [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+ [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.4.0] - 2026-11-29
++
++### Changed
++
++- Upgrade the public `memdiver` dependency from 0.3 to 0.4.0. `memdiver-call`
++  re-exports `memdiver::Address` and `memdiver::Process`, so downstream crates
++  (Runeforge) must also move to `memdiver` 0.4. No source changes were needed:
++  the crate uses only the stable `Process`, `Address`, `RegionMap`,
++  `PointerWidth`, and opaque `Error`/`OsError` facade, which is unchanged in
++  0.4. The public API is otherwise identical to 0.3.0.
++
+ ## [0.3.0] - 2026-11-09
+ 
+ ### Changed
+diff --git a/reports/inj-i0b-memdiver-04/verification.txt b/reports/inj-i0b-memdiver-04/verification.txt
+new file mode 100644
+index 0000000..0f267a6
+--- /dev/null
++++ b/reports/inj-i0b-memdiver-04/verification.txt
+@@ -0,0 +1,65 @@
++Task: inj-i0b-memdiver-04 (memdiver-inject-development I0b)
++Tree: /home/user/repos/memdiver-call
++
++Change
++------
++- Workspace Cargo.toml: workspace.package.version 0.3.0 -> 0.4.0;
++  workspace.dependencies memdiver = "0.3" -> "0.4";
++  memdiver-call / memdiver-call-sys path deps 0.3.0 -> 0.4.0.
++- memdiver-call/CHANGELOG.md, memdiver-call-sys/CHANGELOG.md: 0.4.0 entries.
++- AGENTS.md: the two MINOR waivers from the inj-i0-setup review are fixed here
++  as committed in that record ("Gimoire" -> "Grimoire"; Layout line for
++  memdiver-inject-tests/ annotated "(planned, created in inj-i4-tests)").
++- docs/extraction/DECISION_LOG.md: DL-003 (wine32 harness fixture lookup on
++  the per-unit artifact layout; workaround and follow-up).
++- STATUS.md: progress update.
++- No source changes in memdiver-call, memdiver-call-sys or memdiver-call-tests:
++  the published memdiver 0.4 facade is API-compatible for every item this
++  workspace uses (Address, Process, RegionMap, PointerWidth, Error variants
++  ProcessNotFound/ProcessChanged, OsError/OsErrorKind, Module).
++
++Dependency verification
++-----------------------
++- Before pinning, memdiver 0.4.0 was confirmed on the crates.io sparse index
++  (2026-11-29): vers 0.4.0, cksum
++  7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef,
++  yanked=false, published 2026-11-29T20:18:45Z by mztikk. The pin resolves
++  from the registry; no [patch.crates-io] or path override is used or
++  committed. Cargo.lock now pins memdiver/memdiver-core/memdiver-sys 0.4.0 and
++  adds memdiver-image 0.4.0 and memdiver-local 0.4.0; cargo tree -d reports no
++  duplicate versions.
++
++Commands run on the final tree
++------------------------------
++- just check (fmt-check + clippy --all-features -D warnings + test + doc-test +
++  doc): PASS.
++- just windows-check (x86_64-pc-windows-gnu, i686-pc-windows-gnu): PASS.
++- just windows-clippy (both Windows targets, -D warnings): PASS.
++- just wine-test (WINEDEBUG=-all, workspace-local prefixes):
++  x86_64-pc-windows-gnu (WINEPREFIX=$PWD/.wine-x64):
++  test result: ok. 16 passed (memdiver-call unit), 39 passed
++  (memdiver-call-sys unit), 20 passed (integration), 2 passed (doc);
++  0 failed everywhere.
++  i686-pc-windows-gnu (WINEPREFIX=$PWD/.wine-wow64):
++  test result: ok. 16 passed (memdiver-call unit), 39 passed
++  (memdiver-call-sys unit), 21 passed (integration), 2 passed (doc);
++  0 failed everywhere.
++- Opt-in wine32 suite (prerequisites present: Wine, MinGW, i686 fixture built
++  with `cargo build -p memdiver-call-tests --target i686-pc-windows-gnu --bin
++  memdiver-call-fixture`):
++  MEMDIVER_CALL_WINE32_FIXTURE=$PWD/target/i686-pc-windows-gnu/debug/memdiver-call-fixture.exe
++  WINEPREFIX=$PWD/target/wine32-test-prefix WINEDEBUG=-all
++  cargo test -p memdiver-call-tests --features wine32-tests --test wine32
++  -- --test-threads=1
++  -> test result: ok. 13 passed; 0 failed; 0 ignored.
++  The env override is needed because of the harness lookup quirk recorded in
++  DL-003 (auto-discovery mislocates the fixture on this toolchain's per-unit
++  artifact layout; pre-existing, not caused by this bump).
++- cargo package --list --allow-dirty -p memdiver-call: 12 files.
++  cargo package --list --allow-dirty -p memdiver-call-sys: 18 files.
++- cargo tree -d: no duplicate versions.
++
++Not run
++-------
++- MSRV 1.85 toolchain not installed locally; CI runs the MSRV job.
++- x86_64-pc-windows-msvc / i686-pc-windows-msvc (native Windows): CI only.
+### END DIFF

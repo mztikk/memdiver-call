@@ -39,3 +39,26 @@ the owner; no local path override is needed and none is committed) and bump to
 Rationale: Runeforge depends on `memdiver-call` and will move to memdiver 0.4;
 the memdiver-call 0.4 release must exist before Runeforge's migration can pin
 it. This task prepares the releases and never publishes.
+
+## DL-003 — wine32 harness fixture discovery on the per-unit artifact layout (task `inj-i0b-memdiver-04`)
+
+Discovered during `inj-i0b-memdiver-04`, recorded per the extraction-migration
+rule that discovered fixes are not mixed into a migration commit.
+
+Finding: `memdiver-call-tests/tests/wine32.rs::target_directory()` walks three
+parents up from `std::env::current_exe()`, assuming the classic
+`<target>/<profile>/deps/<bin>` artifact layout. The toolchain installed here
+(rustc/cargo 1.100) places test binaries under
+`<target>/<profile>/build/<package>/<hash>/out/<bin>` (there is no
+`target/debug/deps`), so the walk resolves to
+`target/debug/build/memdiver-call-tests` and the built-in fixture lookup fails
+("missing 32-bit fixture"). This predates the memdiver 0.4 bump and is not
+caused by it; the native `tests/remote_call.rs` suite is unaffected because its
+fixture locator falls back to the compile-time `CARGO_BIN_EXE_*` path.
+
+Decision: for this task the opt-in suite is run with the documented
+`MEMDIVER_CALL_WINE32_FIXTURE` environment override (the suite's own extension
+point for fixture location), which makes all 13 tests pass; no harness code is
+changed here. The harness lookup deserves a small dedicated fix (prefer the
+override, then the parent-layout walk with the per-unit layout handled) in a
+separate reviewed commit; owner follow-up.

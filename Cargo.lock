@@ -45,16 +45,18 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "memdiver"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e26d103fcf8dd7e371a973cd32ee5db07b6008c251fd959c6f215027f5aadd5"
+checksum = "7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef"
 dependencies = [
  "memdiver-core",
+ "memdiver-image",
+ "memdiver-local",
 ]
 
 [[package]]
 name = "memdiver-call"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "memdiver",
  "memdiver-call-sys",
@@ -62,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "memdiver-call-sys"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "memdiver",
@@ -80,30 +82,52 @@ dependencies = [
 
 [[package]]
 name = "memdiver-core"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a26cdfd940f4fb494e65a2f42f3e574b7f3734b5148c3ae368dbdb3239dac41c"
+checksum = "e7b51b9c1720c72149b2dd91c24fdb50b285bf0d24e5da58c3ead3652a10a3b1"
 dependencies = [
  "bytemuck",
  "goblin",
  "memchr",
+ "memdiver-image",
  "memdiver-sys",
  "thiserror",
 ]
 
 [[package]]
+name = "memdiver-image"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05d62c60577d702bb7fef3f3bfdfde5caab4545e81240b3dbc44d762cd73310e"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "memdiver-inject"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "memdiver-inject-sys"
-version = "0.3.0"
+version = "0.4.0"
+
+[[package]]
+name = "memdiver-local"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7000a59518738eff3263f9c265d18d60baf68850f9b39cc9eccb1d997b9e667c"
+dependencies = [
+ "bytemuck",
+ "memdiver-core",
+ "memdiver-sys",
+ "windows-sys",
+]
 
 [[package]]
 name = "memdiver-sys"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ec055c1fb490a9579912639e886625a896e3dce3f84357620cc3c4df3b022ab"
+checksum = "88f851e6cbeccc83e77323ea26252558583f007e96883feaaea81c5a8f899d8f"
 dependencies = [
  "bitflags",
  "libc",

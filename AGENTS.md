@@ -13,7 +13,8 @@ memdiver-call-sys/      Unsafe platform mechanism (all FFI lives here)
 memdiver-call-tests/    Fixture binary and end-to-end tests (publish = false)
 memdiver-inject/        Safe injection API crate (#![forbid(unsafe_code)])
 memdiver-inject-sys/    Unsafe injection mechanism (thread hijack FFI)
-memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false)
+memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false;
+                       planned, created in inj-i4-tests)
 docs/                   Design notes, briefs, reviews, docs/extraction/ contract
 scripts/                Review snapshot helper
 ```
@@ -116,5 +117,5 @@ the read-only `extraction-reviewer` subagent, fix every BLOCKER/MAJOR, write
 `reports/reviews/<task-id>.md`, `just snapshot-check <task-id>`, commit, push
 to `origin main`. No record, no commit. Work on `main` only; commit messages
 are `<area>: <summary>` with the plan section, task id and review id in the
-body. Gimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
+body. Grimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
 fixtures; ported code moves with its tests.

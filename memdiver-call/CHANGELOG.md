@@ -4,6 +4,17 @@ All notable changes to `memdiver-call` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-11-29
+
+### Changed
+
+- Upgrade the public `memdiver` dependency from 0.3 to 0.4.0. `memdiver-call`
+  re-exports `memdiver::Address` and `memdiver::Process`, so downstream crates
+  (Runeforge) must also move to `memdiver` 0.4. No source changes were needed:
+  the crate uses only the stable `Process`, `Address`, `RegionMap`,
+  `PointerWidth`, and opaque `Error`/`OsError` facade, which is unchanged in
+  0.4. The public API is otherwise identical to 0.3.0.
+
 ## [0.3.0] - 2026-11-09
 
 ### Changed
