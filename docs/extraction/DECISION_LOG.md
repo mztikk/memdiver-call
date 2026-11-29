@@ -79,3 +79,30 @@ anyone builds it. Related: x64 address-width re-expressions (report module
 base as `u64`, full-width import base comparison) are specified in
 `docs/inject-design.md` sections 3-4; they strengthen, never weaken, the
 i386 behaviour preserved exactly per `reports/inj-i1-design/parity.md`.
+
+## DL-005 — PE32+ (x64) support in the mapping core (task `inj-i2-mapping-core`)
+
+Skill I2 allows PE32+ "only if it can be done without weakening any
+rejection"; I4 requires x86_64 end-to-end manual map, so the support is
+required and is implemented additively (design section 4): relocation type 10
+(DIR64) is accepted for 64-bit images only and type 3 (HIGHLOW) for 32-bit
+images only (wrong-bitness types keep the `unsupported relocation type N`
+rejection), the TLS directory check uses the 40-byte PE32+ form, and address
+arithmetic is full-width. The i386 rejection set and messages are otherwise
+unchanged; the machine rejection message becomes `manual mapping requires a
+PE32 i386 or PE32+ amd64 DLL` (the only message change, reflecting the
+extended accepted set). The i686 entry stub is byte-identical; the x64 entry
+stub is new with the same context semantics and stage numbering.
+
+## DL-006 — PE32+ import walk and machine/magic coherence (task `inj-i2-mapping-core`, review MAJOR 2/MINOR 3)
+
+The mapping core accepts PE32+ images (DL-005), so `import_plan` walks the
+bitness-correct thunk form: PE32 keeps the source's u32 slots, bit-31
+ordinal flag and 4-byte IAT stride verbatim; PE32+ uses u64 slots, the bit-63
+ordinal flag and 8-byte IAT slots (the `IMAGE_THUNK_DATA64` form), with the
+same bounds checks, limits and preserved messages. The I3 writer patches
+slots of the matching width. Bitness is taken from the optional-header magic
+(`memdiver-image`'s `is_64_bit`), and machine/magic incoherent pairs are
+rejected (memdiver-image rejects them at parse; the mapping check is defence
+in depth) with the preserved machine rejection. Both are additive: no
+rejection or message of the PE32 path changed.

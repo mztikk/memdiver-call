@@ -106,6 +106,10 @@ dependencies = [
 [[package]]
 name = "memdiver-inject"
 version = "0.4.0"
+dependencies = [
+ "memdiver",
+ "memdiver-image",
+]
 
 [[package]]
 name = "memdiver-inject-sys"

@@ -12,9 +12,28 @@
 //! it. The crate never validates a DLL's behaviour, only its structure. Tests
 //! run exclusively against fixture processes started by the tests.
 //!
+//! The stable error codes ([`InjectError::code`]) match the report codes of
+//! the Grimoire injector this crate replaces; `reports/inj-i1-design/parity.md`
+//! is the behavioural contract.
+//!
 //! # Status
 //!
-//! Under construction (extraction work package 3, tasks `inj-i2-mapping-core`
-//! and later). The public API is not stable yet.
+//! Under construction (extraction work package 3). The pure mapping core and
+//! the error surface are in place; the injection orchestration and execution
+//! methods arrive in `inj-i3-windows-mechanism`. The public API is not stable
+//! yet.
 
 #![forbid(unsafe_code)]
+
+mod entry;
+mod error;
+mod mapping;
+#[cfg(test)]
+mod test_image;
+
+pub use entry::{build_entry_stub, build_entry_stub_x64};
+pub use error::{ExecutionError, InjectError};
+pub use mapping::{
+    ImageInfo, ImportEntry, ImportKind, ImportPlan, MappedImage, MappingError, SectionProtection,
+    TlsInfo, import_plan, section_protection,
+};

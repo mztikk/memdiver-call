@@ -14,5 +14,9 @@ documentation = "https://docs.rs/memdiver-inject"
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+memdiver.workspace = true
+memdiver-image.workspace = true
+
 [lints]
 workspace = true

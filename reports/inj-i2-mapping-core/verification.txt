@@ -1,0 +1,103 @@
+Task: inj-i2-mapping-core (memdiver-inject-development I2)
+Tree: /home/user/repos/memdiver-call
+Revision: third snapshot. Round 1 returned CHANGES_REQUIRED (1 MAJOR +
+6 MINOR), round 2 (2 MAJOR + 1 MINOR); every finding from both rounds is
+fixed in this revision (see the review record).
+
+Change
+------
+- memdiver-inject/src/mapping.rs: the pure mapping core, a faithful port of
+  the pure half of grimoire_injector/manual_map.rs. MappedImage::new with all
+  preserved rejections (parity 4.1), header/section copy with zero fill,
+  apply_relocations (ABSOLUTE/HIGHLOW preserved bit-for-bit; DIR64 added for
+  PE32+ only per DL-005), tls() (PE32 24-byte and PE32+ 40-byte forms),
+  import_plan() (the pure descriptor/thunk walk with every bounds check,
+  MAX_IMPORTS_PER_DLL=65536, preserved messages), section_protection()
+  (the source's seven-case PAGE_* table), read/write u32/u64 helpers with the
+  source's overflow errors.
+- memdiver-inject/src/entry.rs: build_entry_stub() byte-for-byte (including
+  the ESP+0x10 comment: "Three prologue pushes move the thread argument from
+  entry ESP+4 to current ESP+16. Reading ESP+12 here caused the first live
+  crash."), build_entry_stub_x64() new (Microsoft x64 ABI, shadow space,
+  same context order and 1..=4 stage numbering).
+- memdiver-inject/src/error.rs: InjectError + ExecutionError with the stable
+  report-code surface (parity section 5) and preserved messages.
+- memdiver-inject/src/test_image.rs (cfg(test)): synthetic PE builder
+  reproducing grimoire-core::testing::ImageSpec's fixed offsets so the
+  ported tests keep identical inputs, plus new PE32+ and import fixtures.
+- Cargo.toml: memdiver-inject gains memdiver + memdiver-image dependencies
+  (workspace.dependencies gains memdiver-image = "0.4").
+- DL-005 records the PE32+ decision.
+
+Tests (21 in memdiver-inject, all host-testable)
+------------------------------------------------
+Ported from manual_map.rs (identical inputs and assertions):
+- maps_headers_sections_and_zero_fill
+- relocates_highlow_entries_and_rejects_unknown_types
+- rejects_unsupported_pe_features_before_mapping
+- rejects_invalid_tls_and_missing_relocations
+- entry_stub_is_bounded_i686_machine_code
+New for the generalisation:
+- rejects_images_over_the_budget_and_invalid_header_extents (the 256 MiB
+  budget and zero size, which the source's tests covered only via the
+  oversized-section path)
+- rejects_non_dll_and_unknown_machine
+- maps_pe32_plus_and_dir64_entries (DIR64 relocation applied on x64)
+- rejects_wrong_bitness_relocation_types (type 3 in x64 and type 10 in x86
+  both keep the `unsupported relocation type N` rejection)
+- reads_the_pe32_plus_tls_directory (40-byte form, index/callbacks at
+  +16/+24)
+- rejects_truncated_tls_directories_per_form (23/39-byte truncations, none)
+- tls_rva_near_the_address_ceiling_errors_instead_of_panicking (regression
+  test for the round-1 MAJOR: rva u32::MAX - 8 errors in both forms)
+- rejects_incoherent_machine_and_optional_header (machine/magic coherence,
+  DL-006)
+- section_protection_covers_all_flag_combinations (all seven cases)
+- import_plan_resolves_names_and_ordinals
+- import_plan_handles_pe32_plus_thunks (64-bit thunk stride, bit-63 ordinal
+  flag, 8-byte IAT slots; DL-006)
+- import_plan_rejects_malformed_tables (no directory, unterminated
+  descriptor table, unterminated thunk via a 65536-slot fixture)
+- read_and_write_helpers_reject_out_of_range_offsets
+- x64_entry_stub_is_bounded_and_restores_everything
+- error_codes_match_the_stable_report_codes, displays_keep_the_source_wording
+  (in error.rs)
+
+Adaptations recorded: the ported tests address the parsed fields through the
+core's owned `pe: ImageInfo` view (the source mutated its PeImage fields
+directly); ImageInfo::machine_name keeps the source's names (i386/amd64/
+arm64/other); section-name formatting in messages uses memdiver-image's
+lossy `name()` where the source used `name_str()` (identical for UTF-8
+names). The machine rejection message is extended per DL-005. The test image
+builder reproduces ImageSpec's fixed offsets but omits its RT_VERSION
+resource tree and version block (`.rsrc` content is zeros); no mapping
+assertion depends on `.rsrc` content. Review fixes recorded: the TLS field
+offsets use checked arithmetic (the source's unchecked `at + N` can overflow
+`usize` on 32-bit hosts; the port rejects with `TLS RVA overflow` instead —
+no panic on foreign input), and the source's write-time IAT range check
+(`32-bit field overflow` / `32-bit field is outside the image`) is validated
+up front in `import_plan` with the same messages so the work list can never
+name an invalid slot. Review round 2: `import_plan` walks the
+`IMAGE_THUNK_DATA64` form (u64 stride, bit-63 ordinal flag, 8-byte IAT
+slots) for PE32+ images instead of silently applying the PE32 walk
+(DL-006), and bitness is magic-derived with a machine/magic coherence check.
+The I3 IAT writer must patch slots of the plan's width (4 bytes for PE32,
+8 bytes for PE32+).
+
+Commands run on the final tree
+------------------------------
+- cargo test -p memdiver-inject: 21 passed; 0 failed.
+- just check (fmt-check + clippy --all-features -D warnings + test + doc-test
+  + doc): PASS. Full workspace counts: 17 + 43 unit, 22 integration,
+  21 memdiver-inject, 2 doc, 0 failures.
+- just windows-check (x86_64- and i686-pc-windows-gnu): PASS.
+- just windows-clippy (both targets, -D warnings): PASS.
+- just wine-test (WINEDEBUG=-all, workspace-local prefixes): PASS, all suites
+  green on both targets (unchanged test sets).
+- cargo package --list --allow-dirty -p memdiver-inject: 10 files.
+
+Not run
+-------
+- MSRV 1.85 toolchain (CI job; clippy's incompatible_msrv lint was used as a
+  proxy and one 1.87 API was replaced to satisfy it).
+- The opt-in wine32 suite (no call-mechanism change; unchanged code).
