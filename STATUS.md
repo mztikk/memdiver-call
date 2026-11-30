@@ -1,19 +1,19 @@
 # Extraction status
 
-- Previous pushed commit: `f56202e` (`inject: add fixture DLLs and
-  end-to-end Wine injection tests`).
-- Previous review task: `inj-i4-tests` (APPROVED, third snapshot; two
-  CHANGES_REQUIRED rounds fixed, three MINOR findings waived in the review
-  record and fixed with `inj-i5-linux-native-wine`).
-- Current phase: I5 (`inj-i5-linux-native-wine`, stretch) — the native
-  Linux -> 32-bit Windows PE under Wine path (`memdiver_inject::wine`):
-  LoadLibrary and ManualMap through `memdiver-call`'s wine32 mechanism at a
-  caller-supplied safe point, imports by remote export resolution, with the
-  opt-in `wine32-tests` end-to-end suite.
+- Previous pushed commit: `b6d117b` (`inject: add the native
+  Linux-to-Wine injection path`).
+- Previous review task: `inj-i5-linux-native-wine` (APPROVED, third
+  snapshot; two CHANGES_REQUIRED rounds fixed, eight MINOR findings waived
+  in the review record and fixed with `inj-i6-release-prep`).
+- Current phase: I6 (`inj-i6-release-prep`) — release preparation: the
+  carried I5 MINORs, CHANGELOGs for the inject crates, the README feature
+  matrices, the Grimoire-migration call list
+  (`docs/extraction/grimoire-migration.md`) and the packaging checks.
 - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
-  I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`).
-- Next phase: I6 (`inj-i6-release-prep`).
+  I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
+  I5 (`inj-i5-linux-native-wine`).
+- Next phase: none — I6 completes the plan; the owner publishes per DL-002.
 - Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
   fixtures; every commit requires a blocking extraction review
   (`extraction-review-gate`); nothing is published — the owner publishes in

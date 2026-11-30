@@ -23,8 +23,8 @@ Round-2 review fixes (all findings addressed)
   FlushInstructionCache) carry the target's GetLastError code as
   InjectError::Platform (the source's last_win32_error discipline).
   MINOR pe_size_of_image uses checked arithmetic throughout (a wild
-  e_lfanew cannot overflow a 32-bit usize); a 0xffff_ffff e_lfanew case was
-  added to the tests.
+  e_lfanew cannot overflow a 32-bit usize); a 0xffff_fff0 e_lfanew case was
+  added to the tests alongside the malformed-header cases.
   MINOR the crate and module docs no longer claim the flows are
   Windows-only or that modules are located via the module list (GAPS-007
   and DL-010 wording).
@@ -133,7 +133,9 @@ fixtures; 6 tests, --test-threads=1)
 
 Unit tests (memdiver-inject/src/wine.rs, host)
   forwarder splitting (name and #ordinal forms), NUL-terminated UTF-16LE
-  encoding, the seven-case PAGE_* table, module file-name matching.
+  encoding, the seven-case PAGE_* table, module file-name matching, and two
+  pe_size_of_image tests (a valid header and a malformed-header set:
+  empty input, non-MZ, non-PE signature, PE32+ magic, wild e_lfanew).
 
 Gates run (all PASS)
   cargo fmt --all -- --check

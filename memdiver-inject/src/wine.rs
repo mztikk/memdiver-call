@@ -45,8 +45,9 @@ use memdiver_image::{Export, ImageLayout, PeImage};
 use crate::error::InjectError;
 use crate::mapping::{ImportKind, MappedImage, SectionProtection, section_protection};
 
-/// `GetCurrentProcess()`: the pseudo-handle `VirtualAlloc`, `VirtualProtect`
-/// and `FlushInstructionCache` accept for the calling process.
+/// `GetCurrentProcess()`: the pseudo-handle `FlushInstructionCache` accepts
+/// for the calling process (the in-target `VirtualAlloc`/`VirtualProtect`
+/// forms take no process handle, DL-010 item 2).
 const PSEUDO_PROCESS: u64 = 0xFFFF_FFFF;
 
 /// `MEM_COMMIT | MEM_RESERVE`.
@@ -486,7 +487,8 @@ impl WineInjector {
     }
 
     /// Resolves a named export of a loaded module to its address in the
-    /// target, following forwarded exports through the target's module list.
+    /// target, following forwarded exports through the target (each hop
+    /// loads its module and parses its PE headers, GAPS-007/DL-010).
     ///
     /// This is the I5 replacement for `GetProcAddress` (memdiver-call's
     /// `call_export` is `Unsupported` on the wine32 path). The resolved
@@ -523,7 +525,10 @@ impl WineInjector {
         // A listed module short-circuits the load (and breaks the cycle:
         // loading needs `LoadLibraryW`, whose resolution must not load
         // `kernel32` again).
-        if let Some(module) = self.find_module(name)? {
+        if let Some(module) = self
+            .find_module(name)
+            .map_err(|error| InjectError::rejected_with_source(code, error.to_string(), error))?
+        {
             return self.span_at(module.base().get(), code);
         }
         // The load path is not re-entrant: a nested load means the resolver
@@ -544,7 +549,13 @@ impl WineInjector {
         });
         self.in_load
             .store(false, std::sync::atomic::Ordering::Release);
-        self.span_at(loaded?, code)
+        self.span_at(loaded?, code).map_err(|error| {
+            if error.code() == code {
+                error
+            } else {
+                InjectError::rejected_with_source(code, error.to_string(), error)
+            }
+        })
     }
 
     /// Finds a listed module by dependency/file name.
@@ -559,11 +570,16 @@ impl WineInjector {
     }
 
     /// The image span at `base`, from the PE headers (`SizeOfImage`).
+    ///
+    /// Reads a fixed 0x400-byte window: a PE whose `e_lfanew` puts the
+    /// optional header beyond it is rejected as malformed (DL-010 item 7).
     fn span_at(&self, base: u64, code: &'static str) -> Result<ModuleSpan, InjectError> {
         let mut headers = [0_u8; 0x400];
         self.process()
             .read(Address::new(base), &mut headers)
-            .map_err(|source| InjectError::memory("remote_read", source))?;
+            .map_err(|source| {
+                InjectError::rejected_with_source(code, format!("remote_read: {source}"), source)
+            })?;
         let size = pe_size_of_image(&headers)
             .ok_or_else(|| InjectError::rejected(code, "malformed remote PE headers"))?;
         Ok(ModuleSpan { base, size })

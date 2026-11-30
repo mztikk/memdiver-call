@@ -1,0 +1,90 @@
+Task: inj-i6-release-prep (plan memdiver-inject-development I6)
+Revision: second snapshot (round-1 review fixes)
+
+Round-1 review fixes (all findings addressed)
+  MAJOR DL-010's preamble count corrected to seven adaptations.
+  MAJOR the memdiver-inject README no longer claims the Wine end-to-end
+  suite runs in just check/just ci (it is the just wine-test recipe; the
+  gates compile, lint and run host tests).
+  MAJOR LICENSE-MIT and LICENSE-APACHE are now shipped with
+  memdiver-inject and memdiver-inject-sys (copied from memdiver-call,
+  byte-identical).
+  MINOR InjectError::Platform's doc replaces the stale local-only wording
+  (the remote-origin text is the only description); span_at's header-read
+  failures now surface under the caller's stage code from every call site;
+  the migration list names InjectionMethod/ExecutionMethod, records the
+  TrustedDll call-shape change and its safety obligation, describes the
+  local-loader helpers as public-but-discouraged in -sys, and carries the
+  full five-crate release order (each -sys crate before its safe crate);
+  the -sys CHANGELOG names the actual mechanism surface;
+  memdiver-call-sys's README claim is scoped to the call mechanism; the
+  memdiver-inject crate docs retire the "remaining phase" sentence;
+  STATUS.md keeps its trailing newline.
+
+Scope of this snapshot (release preparation; no mechanism changes)
+  Carried fixes (the eight waived I5 round-3 MINORs, verified against the
+  waiver in reports/reviews/inj-i5-linux-native-wine.md): DL-010's preamble
+  count (now six adaptations with the two new records), resolve_export's
+  stale module-list wording, PSEUDO_PROCESS's doc (FlushInstructionCache
+  only), module_span's find_module/span_at failures now wrapped under the
+  caller's stage code, InjectError::Platform documented as carrying the
+  target's GetLastError on the wine path (best-effort), the load-path
+  argument_in_use deviation recorded as DL-010 item 6, span_at's 0x400
+  header window recorded as DL-010 item 7 and in its doc, and the I5
+  verification record's wild-e_lfanew value and parser-test inventory
+  corrected.
+  CHANGELOG.md for memdiver-inject and memdiver-inject-sys (0.4.0 initial
+  release entries; memdiver-call/-sys already carry their 0.4.0 entries
+  from inj-i0b-memdiver-04).
+  README updates: memdiver-inject/README.md gains the injection feature
+  matrix (Windows x86/x64 and Linux -> Wine x86), safety and testing
+  sections; memdiver-inject-sys/README.md describes the unsafe surface's
+  policy; the workspace README gains the injection crates in the layout,
+  the second opt-in wine32 suite, the inject crates in the package checks,
+  the memdiver 0.4 dependency claim (was stale at 0.3), and the extraction
+  docs links.
+  docs/extraction/grimoire-migration.md: the Grimoire-migration call list
+  (source symbol -> memdiver-inject 0.4.0 symbol with the call-shape
+  changes and the release order).
+
+Release-readiness verification
+  cargo package --list -p memdiver-call            (clean tree, PASS)
+  cargo package --list -p memdiver-call-sys        (clean tree, PASS)
+  cargo package --list -p memdiver-inject          (--allow-dirty, PASS;
+    the crate files are uncommitted until this commit)
+  cargo package --list -p memdiver-inject-sys      (--allow-dirty, PASS)
+  All four package lists contain the manifest, README.md, CHANGELOG.md,
+  LICENSE-MIT/LICENSE-APACHE and sources (the inject crates ship their new
+  license copies); no test fixtures or reports leak into any package.
+  No [patch.crates-io] section exists in any manifest (grep over
+  **/Cargo.toml): committed manifests pin published registry versions plus
+  workspace-internal path+version dependencies only.
+  The recorded owner release order stands (DL-002): publish memdiver 0.4
+  (done) -> memdiver-call-sys 0.4 -> memdiver-call 0.4 ->
+  memdiver-inject-sys 0.4 -> memdiver-inject 0.4, each -sys crate before
+  its safe crate. Nothing was published from the agent side.
+
+Gates run (all PASS)
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -D warnings
+  cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+  cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
+  cargo test --workspace (host; memdiver-inject 42 unit tests)
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+  WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target x86_64-pc-windows-gnu
+  WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all
+    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target i686-pc-windows-gnu
+  WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all
+    cargo test -p memdiver-inject-tests --features wine32-tests --test wine32
+    -- --test-threads=1   (6 tests)
+
+What is not run
+  the owner publishes, per AGENTS.md; the order is memdiver 0.4 (done) ->
+  memdiver-call-sys -> memdiver-call -> memdiver-inject-sys ->
+  memdiver-inject, each -sys crate before its safe crate). Native Windows CI
+  (the owner's); Wine does not enforce Control Flow Guard or CET. The
+  memdiver-call wine32 suite is unchanged by this task and runs per DL-003
+  with MEMDIVER_CALL_WINE32_FIXTURE.

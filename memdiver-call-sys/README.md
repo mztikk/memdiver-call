@@ -3,7 +3,8 @@
 Unsafe platform mechanism behind
 [`memdiver-call`](https://crates.io/crates/memdiver-call).
 
-This crate owns every `unsafe` block in the project:
+This crate owns every `unsafe` block of the `memdiver-call` mechanism (the
+injection workspace's `unsafe` lives in `memdiver-inject-sys`):
 
 * Linux `x86_64`: `ptrace` attach/interrupt, register and floating-point state,
   hardware execution breakpoints, red-zone-safe call frames, restore, detach.

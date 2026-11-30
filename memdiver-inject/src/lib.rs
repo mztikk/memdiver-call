@@ -27,11 +27,10 @@
 //!
 //! # Status
 //!
-//! Under construction (extraction work package 3). The pure mapping core, the
-//! error surface, the injection orchestration, both execution methods, the
-//! end-to-end test suites and the native Linux -> Wine path (`wine`) are in
-//! place; release preparation arrives in the remaining phase. The public API
-//! is not stable yet.
+//! Extraction work package 3, prepared as the 0.4.0 initial release: the
+//! pure mapping core, the error surface, the injection orchestration, both
+//! execution methods, the end-to-end test suites and the native Linux ->
+//! Wine path (`wine`). The public API is not stable yet.
 //!
 //! # Platform
 //!

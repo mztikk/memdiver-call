@@ -187,7 +187,7 @@ owner wants the literal leg, a fixture host with a scripted address-space
 exhaustion mode is the follow-up.
 ## DL-010 — I5 mechanism adaptations (task `inj-i5-linux-native-wine`)
 
-The native Linux -> Wine path keeps the source's flow semantics with four
+The native Linux -> Wine path keeps the source's flow semantics with seven
 mechanism adaptations recorded here:
 
 1. **Call results are `EDX:EAX`** (memdiver-call's i386 ABI contract, the
@@ -214,3 +214,13 @@ mechanism adaptations recorded here:
    DLL path as the third argument (`entry.rs`, parity "entry: DllMain(base,
    1, path)"), but `WineInjector::manual_map` receives image bytes without a
    path. A path parameter would restore parity if the owner wants it.
+6. **The load path frees its wide-path buffer unconditionally**: the
+   Windows path keeps the remote argument allocation when the mechanism
+   reports `argument_in_use` (inject.rs, the source's cleanup discipline);
+   the wine32 mechanism does not surface that flag through
+   `RemoteCaller::call`, so the buffer always frees after the call. Low
+   risk (a failed call has restored the thread or the target is gone).
+7. **`span_at` reads a fixed 0x400-byte header window**: a PE whose
+   `e_lfanew` puts the optional header beyond that window is rejected as
+   malformed instead of falling back to a larger read (observed module
+   headers use `e_lfanew` 0x80-0x100).

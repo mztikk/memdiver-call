@@ -5,7 +5,7 @@ An independent implementation of remote function calls on top of
 local process on Linux `x86_64` and Windows `x86_64`/`x86`.
 
 This repository is **not** a member of the `memdiver` workspace. It depends on
-the published `memdiver = "0.3"` facade only and does not modify, fork, vendor,
+the published `memdiver = "0.4"` facade only and does not modify, fork, vendor,
 or patch `memdiver`.
 
 ## Layout
@@ -31,7 +31,13 @@ memdiver-call-tests/    Fixture binary and end-to-end tests (publish = false)
     tests/remote_call.rs
     tests/wine32.rs     opt-in native Linux -> Wine 32-bit suite
     tests/common/mod.rs
-docs/                   Design notes, implementation brief, and code review
+memdiver-inject/        Safe injection API crate (#![forbid(unsafe_code)])
+    src/wine.rs         native Linux -> 32-bit Windows PE under Wine
+    README.md           injection feature matrix, safety, testing
+    CHANGELOG.md
+memdiver-inject-sys/    Unsafe injection mechanism (all FFI lives here)
+memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false)
+docs/                   Design notes, briefs, reviews, docs/extraction/ contract
 ```
 
 ## Quick start
@@ -60,13 +66,18 @@ WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all \
 ```
 
 The native-Linux-to-Wine-`x86` tests are opt-in because they need Wine,
-MinGW, and a prebuilt i686 fixture:
+MinGW, and prebuilt i686 fixtures:
 
 ```sh
 cargo build -p memdiver-call-tests --target i686-pc-windows-gnu \
     --bin memdiver-call-fixture
 WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
     cargo test -p memdiver-call-tests --features wine32-tests --test wine32 \
+    -- --test-threads=1
+
+cargo build -p memdiver-inject-tests --target i686-pc-windows-gnu
+WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
+    cargo test -p memdiver-inject-tests --features wine32-tests --test wine32 \
     -- --test-threads=1
 ```
 
@@ -87,6 +98,8 @@ cargo check --workspace --all-targets --target i686-pc-windows-gnu
 cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
 cargo package --list -p memdiver-call
 cargo package --list -p memdiver-call-sys
+cargo package --list -p memdiver-inject
+cargo package --list -p memdiver-inject-sys
 
 # Optional, after building the i686 fixture (see above):
 WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
@@ -98,6 +111,8 @@ WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
 
 * [`memdiver-call/README.md`](memdiver-call/README.md) — feature matrix,
   platform permissions, safety, limitations, observability, and testing.
+* [`memdiver-inject/README.md`](memdiver-inject/README.md) — injection
+  feature matrix, safety, and testing.
 * Rustdoc: `cargo doc --workspace --no-deps --open`.
 
 ## Design notes
@@ -108,6 +123,11 @@ WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
   acceptance checklist.
 * [`docs/code-review.md`](docs/code-review.md) — review findings, verification,
   and remediation.
+* [`docs/inject-design.md`](docs/inject-design.md) — the injection design
+  with the Grimoire parity list (`reports/inj-i1-design/parity.md`).
+* [`docs/extraction/`](docs/extraction/) — the extraction program's contract,
+  decision log (DL-001..DL-010), library gaps (GAPS-001..GAPS-007) and the
+  [Grimoire migration call list](docs/extraction/grimoire-migration.md).
 
 ## License
 

@@ -58,8 +58,10 @@ pub enum InjectError {
         /// The memdiver error, kept as the source chain with its OS code.
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// A local operating-system call failed; `os_code` is the raw Win32/
-    /// errno value.
+    /// A Win32 operation failed with an OS error code. The code is the
+    /// local `GetLastError` on the Windows paths and the *target's*
+    /// `GetLastError` on the native Linux -> Wine path (best effort: the
+    /// read is a remote call that can be preceded by resolution work).
     Platform {
         /// Stable report code.
         code: &'static str,
