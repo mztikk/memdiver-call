@@ -108,6 +108,7 @@ name = "memdiver-inject"
 version = "0.4.0"
 dependencies = [
  "memdiver",
+ "memdiver-call",
  "memdiver-image",
  "memdiver-inject-sys",
 ]
@@ -124,7 +125,10 @@ dependencies = [
 name = "memdiver-inject-tests"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "memdiver",
+ "memdiver-call",
+ "memdiver-image",
  "memdiver-inject",
 ]
 

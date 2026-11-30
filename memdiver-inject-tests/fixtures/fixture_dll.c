@@ -2,8 +2,10 @@
  * callback, and carries real imports (kernel32) plus base relocations. */
 #include <windows.h>
 
-volatile DWORD g_marker = 0;
-volatile DWORD g_tls_marker = 0;
+/* Exported so the wine32 suite can resolve the marker RVAs from the PE
+ * export table (the Windows e2e suite uses the nm-derived env vars). */
+__declspec(dllexport) volatile DWORD g_marker = 0;
+__declspec(dllexport) volatile DWORD g_tls_marker = 0;
 /* Forces creation of the TLS directory (native TLS on both MinGW arches). */
 static __thread int tls_anchor = 1;
 

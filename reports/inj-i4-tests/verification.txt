@@ -120,6 +120,7 @@ What Wine cannot prove
 
 Known cosmetic notes
   build.rs: fixture sources are compiled by MinGW gcc (the host clang LSP
-  cannot parse windows.h; not an error). The workspace manifest warns about
-  the unused memdiver-inject dependency of memdiver-inject-tests (its tests
-  use it; same pre-existing pattern as memdiver-call-tests).
+  cannot parse windows.h; not an error). Cargo's default manifest
+  unused_dependencies check notes the unused memdiver-inject dependency of
+  memdiver-inject-tests (its tests use it; same pre-existing pattern as
+  memdiver-call-tests) in build output.

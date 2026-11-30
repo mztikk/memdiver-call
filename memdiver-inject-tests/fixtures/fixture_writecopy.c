@@ -13,5 +13,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     (void)reason;
     (void)reserved;
     wcopy_data[0] = 2;
+    big_blob[0] = 1;
     return TRUE;
 }

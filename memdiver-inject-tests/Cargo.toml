@@ -7,9 +7,19 @@ license.workspace = true
 publish = false
 description = "Injection fixtures and end-to-end tests for memdiver-inject"
 
+[features]
+# Runs the native-Linux-to-Wine-32-bit tests (the I5 stretch path). Requires
+# Wine, MinGW and prebuilt i686 fixtures; see tests/wine32.rs.
+wine32-tests = []
+
 [dependencies]
 memdiver.workspace = true
+memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
+memdiver-image.workspace = true
 memdiver-inject = { path = "../memdiver-inject", version = "0.4.0" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
 
 [lints]
 workspace = true

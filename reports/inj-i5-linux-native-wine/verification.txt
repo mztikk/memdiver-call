@@ -1,0 +1,169 @@
+Task: inj-i5-linux-native-wine (plan memdiver-inject-development I5, stretch)
+Revision: third snapshot (round-2 review fixes)
+
+Round-2 review fixes (all findings addressed)
+  MAJOR the TLS setup now runs like the source's entry stub: TlsAlloc is
+  resolved in the target (pre-write, failing statically as manual_tls) and
+  called in the executor phase, with the returned index stored at
+  AddressOfIndex before the callbacks (a failed TlsAlloc is manual_tls,
+  matching docs/inject-design.md's TLS-setup failure mode).
+  MAJOR validation precedes the first target allocation exactly like the
+  Windows flow (flow.rs:136-152): the input budget (ImageTooLarge), the
+  full MappedImage rejection set at the GAPS-003 base-0 validation pass,
+  and the 32-bit-only scope all reject before VirtualAlloc, and the
+  allocation size comes from the validated image (no untrusted SizeOfImage
+  reaches the target).
+  MAJOR the TLS directory is extracted before the write (the source's
+  order), so a malformed TLS directory is a static manual_tls rejection
+  that frees the allocation instead of a post-write keep.
+  MINOR write-stage mismatch codes follow the write code (remote_write ->
+  remote_write_mismatch on the load path; manual_image_write ->
+  manual_write_mismatch on the map path).
+  MINOR Win32 FALSE/null failures (VirtualAlloc, VirtualProtect,
+  FlushInstructionCache) carry the target's GetLastError code as
+  InjectError::Platform (the source's last_win32_error discipline).
+  MINOR pe_size_of_image uses checked arithmetic throughout (a wild
+  e_lfanew cannot overflow a 32-bit usize); a 0xffff_ffff e_lfanew case was
+  added to the tests.
+  MINOR the crate and module docs no longer claim the flows are
+  Windows-only or that modules are located via the module list (GAPS-007
+  and DL-010 wording).
+  MINOR GAPS-007's scope is corrected: runtime-loaded 32-bit PE modules
+  are invisible; the main executable and builtins are Wine-build-specific
+  (the path depends on kernel32 being listed).
+  MINOR DL-010 records item 5: DllMain's lpReserved is 0 here (the source
+  passes the DLL path; this API receives no path).
+  MINOR one remote read/parse per module now serves all its imports and
+  API resolutions (the resolver caches parsed export tables by span).
+
+Failure-disposition precision (supersedes the round-1 wording)
+  Failures before the executor phase free the allocation: validation,
+  TLS-setup resolution and extraction, import resolution, the image write,
+  the protection changes, and the flush (the Windows flow frees on flush
+  failure, flow.rs:176-182). A failure inside the executor phase
+  (TlsAlloc call, index write, TLS callbacks, DllMain) keeps the image and
+  its allocation mapped for inspection (InjectError::Entry's contract; the
+  Windows flow keeps both allocations when the executor reports a failure,
+  flow.rs:265-272). Known remaining cost characteristic (reviewed, not
+  blocking): each Win32 resolution re-loads kernel32 through the load path
+  and each section protect allocates a scratch dword; correct but not
+  optimized.
+
+Round-1 review fixes (all findings addressed)
+  MAJOR DllMain-FALSE (and any execution-phase failure) now keeps the image
+  and its allocation mapped for inspection (the source's ambiguous-outcome
+  discipline; InjectError::Entry's documented contract; the Windows flow
+  keeps both allocations there). Pre-execution failures still free.
+  MAJOR VirtualProtect's BOOL result is checked (FALSE fails the map closed)
+  and the stage code is passed explicitly per call site
+  (manual_header_protect for the headers, manual_section_protect for
+  sections) instead of being inferred from the protection value.
+  MAJOR write-stage codes match the source's per-flow assignment
+  (manual_image_write for the map write; remote_write for the load path)
+  and the load path now performs the source's read-back verification, so
+  manual_write_mismatch can fire there too.
+  MAJOR the resolver load cycle is bounded: the load path is not
+  re-entrant (AtomicBool guard) and a nested load — the GAPS-007 case where
+  kernel32 itself is not listed — fails cleanly with
+  "dependency is not loaded" instead of recursing until the stack
+  overflows.
+  MINOR FlushInstructionCache's BOOL is checked and its failure code is the
+  Windows flow's manual_cache_flush (documented in manual_map's error
+  list); the TLS callback read uses a fixed array copy instead of expect;
+  the unit-test count is corrected (40); memdiver-inject-tests/Cargo.toml
+  keeps its trailing newline; pe_size_of_image has malformed-input unit
+  tests.
+
+Scope of this snapshot
+  memdiver-inject/src/wine.rs: the native Linux -> 32-bit Windows PE under
+  Wine path (`WineInjector`), driven entirely through `memdiver` (positional
+  /proc/<pid>/mem reads and writes) and `memdiver-call`'s wine32 mechanism
+  (every execution step is a remote call at a caller-supplied safe point).
+  `load_library` (Windows-side path, UTF-16 written into the target,
+  source's null-failure semantics), `manual_map` (PE32-only; the shared
+  MappedImage core with relocations for the allocated base, imports by
+  remote export resolution with on-demand dependency loads, write with
+  read-back verification, the source's header/section protection order,
+  FlushInstructionCache, TLS callbacks, then DllMain with the source's
+  FALSE-failure semantics), and public `resolve_export` (the GetProcAddress
+  replacement: in-target export resolution with forwarded exports followed
+  and the containment invariant kept). HijackThread is out of scope by
+  design (no thread-context access in memdiver-call), x64 Wine targets are
+  out of scope (design section 7).
+  memdiver-inject-tests/tests/wine32.rs: the opt-in end-to-end suite
+  (feature wine32-tests; subreaper + serialized fixtures; fixture location
+  from MEMDIVER_INJECT_WINE32_FIXTURE_DIR or the target tree; the fixture
+  host announces its safe point in a READY line, matching the
+  memdiver-call-tests precedent).
+  Fixtures: fixture_host.c now spins through a per-tick function (the safe
+  point must be an address reached REGULARLY; a loop inside one function
+  entry is never re-entered), fixture_dll.c exports its markers (the
+  wine32 suite resolves the marker RVAs from the PE export table).
+  Carried fixes (waived I4 MINORs): the dependency failure arms of
+  load_library_outcome are unit-tested (cause kept, source semantics,
+  nonzero-exit success); the writecopy fixture references its big_blob and
+  build.rs asserts the failure fixtures are fixture-scale (>= 3 MiB
+  SizeOfImage); the I4 cosmetic note about the unused-dependency warning is
+  reworded to cargo's default manifest check.
+
+Mechanism adaptations (recorded as DL-010)
+  Call results narrow EDX:EAX to 32 bits (the i386 contract); the in-target
+  VirtualAlloc/VirtualProtect take no process handle (VirtualAllocEx does);
+  module spans derive from the PE headers at the LoadLibraryW result base
+  (GAPS-007: memdiver's Linux module enumeration cannot see Wine 32-bit PE
+  modules; this also resolves api-set aliases authoritatively); dependency
+  loads keep the source's flow shape with the caller's stage code and the
+  cause kept.
+
+End-to-end suite (tests/wine32.rs, Linux host + Wine + prebuilt i686
+fixtures; 6 tests, --test-threads=1)
+  load_library loads the fixture DLL (verified through the DllMain marker
+  at the returned base — the module scan cannot see Wine 32-bit PE modules,
+  GAPS-007) and the host survives; manual_map runs DllMain and the TLS
+  callback with relocations applied (asserted base differs from the linked
+  base) and the host survives; remote VirtualAlloc through
+  RemoteCaller::open_wine allocates usable memory (the design-named
+  mechanism, with the no-handle argument form); forwarded exports resolve
+  through the target (kernel32!GetLastError follows its chain and stays
+  inside a module, containment enforced); a missing dependency fails with
+  manual_import and leaks nothing fixture-scale (the settled private-region
+  symmetric difference bound at 3 MiB against ~4 MiB fixtures, 150 ms
+  settle for Wine's asynchronous thread-stack retirement); a dead target
+  fails cleanly without panicking.
+
+Unit tests (memdiver-inject/src/wine.rs, host)
+  forwarder splitting (name and #ordinal forms), NUL-terminated UTF-16LE
+  encoding, the seven-case PAGE_* table, module file-name matching.
+
+Gates run (all PASS)
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -D warnings
+  cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+  cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
+  cargo test --workspace (host; memdiver-inject now 42 unit tests:
+  mapping 17, inject 11, wine 6, options 4, entry 2, error 2 —
+  flow/imports are cfg(windows))
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+  WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target x86_64-pc-windows-gnu
+  WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all
+    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target i686-pc-windows-gnu
+  WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all
+    cargo test -p memdiver-inject-tests --features wine32-tests --test wine32
+    -- --test-threads=1   (6 tests, stable across 3 consecutive runs)
+
+What Wine cannot prove
+  Native Windows behaviour is not covered by this path at all (it is the
+  Windows suite's domain). The wine32 mechanism's own limits apply: every
+  call is a thread redirect at the safe point with memdiver-call's
+  timeout/failure semantics; a target whose main thread never reaches the
+  safe point cannot be driven (GAPS-002: no automatic safe-point
+  selection). Wine's wow64 mapping model is what GAPS-007 describes.
+
+Known cosmetic notes
+  The host clang LSP cannot parse windows.h in the fixture C files (MinGW
+  gcc builds them; not an error). Cargo's default manifest
+  unused_dependencies check notes the test crates' dependency entries in
+  build output.

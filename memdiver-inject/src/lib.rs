@@ -28,14 +28,17 @@
 //! # Status
 //!
 //! Under construction (extraction work package 3). The pure mapping core, the
-//! error surface, the injection orchestration and both execution methods are
-//! in place; end-to-end Wine tests and release preparation arrive in the
-//! remaining phases. The public API is not stable yet.
+//! error surface, the injection orchestration, both execution methods, the
+//! end-to-end test suites and the native Linux -> Wine path (`wine`) are in
+//! place; release preparation arrives in the remaining phase. The public API
+//! is not stable yet.
 //!
 //! # Platform
 //!
-//! Compiles on every host; the injection flows run only when compiled for
-//! Windows and fail closed as [`InjectError::Unsupported`] elsewhere.
+//! Compiles on every host. The Windows injection flows run only when
+//! compiled for Windows and fail closed as [`InjectError::Unsupported`]
+//! elsewhere; [`wine`] is the native Linux -> 32-bit Windows PE under Wine
+//! path (the I5 stretch).
 
 #![forbid(unsafe_code)]
 
@@ -50,6 +53,7 @@ mod mapping;
 mod options;
 #[cfg(test)]
 mod test_image;
+pub mod wine;
 
 pub use entry::{build_entry_stub, build_entry_stub_x64};
 pub use error::{BothCauses, ExecutionError, InjectError};

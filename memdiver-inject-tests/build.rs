@@ -185,6 +185,19 @@ fn main() {
     set_section_characteristics(&writecopy, ".wcopy", 0x8000_0040);
     clear_data_directory(&writecopy, 3);
 
+    // The leak checks rely on the failure fixtures being image-scale (the
+    // e2e bound is 3 MiB): a leaked map allocation is unmistakable against
+    // Wine's page-scale loader churn and thread stacks.
+    for fixture in [&bad_import, &writecopy] {
+        let (size_of_image, _) = pe_layout(fixture);
+        assert!(
+            size_of_image >= 3 * 1024 * 1024,
+            "{} is not fixture-scale (SizeOfImage {})",
+            fixture.display(),
+            size_of_image
+        );
+    }
+
     let marker_rva = symbol_rva(&nm, &dll, "g_marker");
     let tls_rva = symbol_rva(&nm, &dll, "g_tls_marker");
     let (_, image_base) = pe_layout(&dll);

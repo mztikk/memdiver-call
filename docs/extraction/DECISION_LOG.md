@@ -185,3 +185,32 @@ written (missing dependency -> `manual_import`; write-without-read section ->
 `manual_section_protect`) with set-based private-region leak proofs. If the
 owner wants the literal leg, a fixture host with a scripted address-space
 exhaustion mode is the follow-up.
+## DL-010 — I5 mechanism adaptations (task `inj-i5-linux-native-wine`)
+
+The native Linux -> Wine path keeps the source's flow semantics with four
+mechanism adaptations recorded here:
+
+1. **Call results are `EDX:EAX`** (memdiver-call's i386 ABI contract, the
+   full 64-bit return). Every callee on this path returns a 32-bit value in
+   `EAX`, so the path narrows every result to 32 bits and discards the
+   `EDX` residue.
+2. **In-target `VirtualAlloc`/`VirtualProtect` take no process handle**
+   (that is `VirtualAllocEx`/`VirtualProtectEx`); `FlushInstructionCache`
+   does take one and receives the `GetCurrentProcess()` pseudo handle.
+   The argument lists follow the in-target signatures exactly.
+3. **Module spans come from the PE headers at the `LoadLibraryW` result
+   base** (`SizeOfImage`), not the module list (GAPS-007). This is also the
+   api-set answer: the loader maps `api-ms-win-crt-*.dll` names onto their
+   real module and the headers at the returned base are that module's — the
+   exact analogue of the source's `GetProcAddress(hModule, ...)` on the
+   returned handle. The containment invariant survives as `rva <
+   SizeOfImage`.
+4. **Dependency loads keep the source's flow shape**: every dependency
+   resolves through `LoadLibraryW` first (a listed module short-circuits the
+   load, which also breaks the resolver's load cycle), and failures surface
+   under the caller's stage code (`manual_import` in the manual-map flow)
+   with the cause kept, mirroring the Windows path's wrapping.
+5. **`DllMain`'s `lpReserved` is 0**: the source's entry stub passes the
+   DLL path as the third argument (`entry.rs`, parity "entry: DllMain(base,
+   1, path)"), but `WineInjector::manual_map` receives image bytes without a
+   path. A path parameter would restore parity if the owner wants it.

@@ -687,6 +687,60 @@ mod tests {
     }
 
     #[test]
+    fn dependency_zero_exit_with_a_failed_lookup_keeps_the_cause() {
+        let error = load_library_outcome(
+            true,
+            0,
+            Err(InjectError::rejected(
+                "module_snapshot",
+                "enumeration broke",
+            )),
+            true,
+        )
+        .expect_err("lookup failed");
+        assert_eq!(error.code(), "load_library_failed");
+        assert_eq!(
+            error.to_string(),
+            "LoadLibraryW returned null; the runtime was not loaded"
+        );
+        assert!(
+            std::error::Error::source(&error).is_some(),
+            "the lookup cause must stay in the source chain"
+        );
+    }
+
+    #[test]
+    fn dependency_zero_exit_without_a_match_fails_with_the_source_semantics() {
+        let error = load_library_outcome(true, 0, Ok(None), true).expect_err("zero");
+        assert_eq!(error.code(), "load_library_failed");
+        assert_eq!(
+            error.to_string(),
+            "LoadLibraryW returned null; the runtime was not loaded"
+        );
+        assert!(std::error::Error::source(&error).is_none());
+    }
+
+    #[test]
+    fn dependency_nonzero_exit_succeeds_despite_a_failed_lookup() {
+        // The source's exit-code semantics: a nonzero exit code is the
+        // complete HMODULE and wins even when the lookup fails (api-set
+        // dependency names cannot be looked up under their alias).
+        assert_eq!(
+            load_library_outcome(
+                true,
+                0x1234,
+                Err(InjectError::rejected(
+                    "module_snapshot",
+                    "enumeration broke",
+                )),
+                true,
+            )
+            .expect("exit code is the HMODULE"),
+            0x1234
+        );
+    }
+
+    #[test]
     fn pe32_matrix_keeps_the_source_semantics() {
         assert_eq!(
             load_library_outcome(false, 0x1000, Ok(None), false).expect("base"),

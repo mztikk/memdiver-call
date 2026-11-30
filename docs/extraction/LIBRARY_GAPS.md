@@ -105,3 +105,25 @@ alongside base/size/state/type), so `mapping_exists` reproduces the source's
 exact candidate filter and scan behaviour. The workaround is confined to the
 FFI layer and used only where memdiver has no equivalent. Proposal for the
 owner: `Region::allocation_base` would let the workaround go away.
+## GAPS-007 — memdiver: Linux module enumeration misses Wine 32-bit PE modules (task `inj-i5-linux-native-wine`)
+
+`Process::modules()` on Linux groups `/proc/<pid>/maps` entries by file
+identity and lists only files with an executable file-backed mapping. Wine
+(wow64, 32-bit PE under wine64) maps the sections of runtime-loaded 32-bit
+PE modules anonymously — only header and data pages stay file-backed
+(`r--`/`rw-`) — so a DLL loaded with `LoadLibraryW` does not appear in the
+module list and `Process::module_at` cannot see it. The observed extent on
+the tested Wine build: the main executable and runtime-loaded DLLs are
+invisible, while system modules (`kernel32.dll`, `ntdll.dll`,
+`kernelbase.dll`, ...) and Unix libraries are listed. The I5 path depends
+on that listing for `kernel32` (its resolver short-circuits through it);
+whether the main executable and builtins appear is Wine-build-specific, so
+the safe assumption is only that runtime-loaded 32-bit PE modules are
+missing.
+
+Impact on memdiver-inject's I5 path: module lookup by name and
+address-containment checks through `Module` are unavailable for 32-bit PE
+modules. The path derives the module span from the PE headers at the
+`LoadLibraryW` result base (`SizeOfImage`) instead, which also resolves
+api-set aliases authoritatively (see DL-010). A `memdiver` fix would make
+module-at-address and mapping scans work for Wine PE targets generally.

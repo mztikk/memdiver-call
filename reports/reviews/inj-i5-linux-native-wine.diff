@@ -1,0 +1,2023 @@
+# review snapshot: inj-i5-linux-native-wine
+# base commit: f56202e43e6636a8bc7599a69f54c818c4970907
+# branch: main
+
+## changed files (status)
+M	Cargo.lock
+M	STATUS.md
+M	docs/extraction/DECISION_LOG.md
+M	docs/extraction/LIBRARY_GAPS.md
+M	memdiver-inject-tests/Cargo.toml
+M	memdiver-inject-tests/build.rs
+M	memdiver-inject-tests/fixtures/fixture_dll.c
+M	memdiver-inject-tests/fixtures/fixture_host.c
+M	memdiver-inject-tests/fixtures/fixture_writecopy.c
+A	memdiver-inject-tests/tests/wine32.rs
+M	memdiver-inject/Cargo.toml
+M	memdiver-inject/src/inject.rs
+M	memdiver-inject/src/lib.rs
+A	memdiver-inject/src/wine.rs
+M	reports/inj-i4-tests/verification.txt
+A	reports/inj-i5-linux-native-wine/verification.txt
+
+## binaries and lockfiles (sha256 of the staged blob)
+150b317d60de176113d78589cb7e21306cef7d6799e933f2e717272963bc38ed  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
++ "memdiver-call",
++ "libc",
++ "memdiver-call",
++ "memdiver-image",
++[features]
++# Runs the native-Linux-to-Wine-32-bit tests (the I5 stretch path). Requires
++# Wine, MinGW and prebuilt i686 fixtures; see tests/wine32.rs.
++wine32-tests = []
++memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
++memdiver-image.workspace = true
++[target.'cfg(target_os = "linux")'.dependencies]
++libc.workspace = true
++memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
+
+## unsafe delta (added/removed lines mentioning unsafe)
++        let _ = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
++        unsafe {
+
+### BEGIN DIFF
+diff --git a/Cargo.lock b/Cargo.lock
+index dc45bc2..b576f85 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -108,6 +108,7 @@ name = "memdiver-inject"
+ version = "0.4.0"
+ dependencies = [
+  "memdiver",
++ "memdiver-call",
+  "memdiver-image",
+  "memdiver-inject-sys",
+ ]
+@@ -124,7 +125,10 @@ dependencies = [
+ name = "memdiver-inject-tests"
+ version = "0.0.0"
+ dependencies = [
++ "libc",
+  "memdiver",
++ "memdiver-call",
++ "memdiver-image",
+  "memdiver-inject",
+ ]
+ 
+diff --git a/STATUS.md b/STATUS.md
+index 32c0b7b..7411cef 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,20 +1,19 @@
+ # Extraction status
+ 
+-- Previous pushed commit: `535b2e5` (`inject: add the Windows injection
+-  mechanism with both execution methods`).
+-- Previous review task: `inj-i3-windows-mechanism` (APPROVED, seventh
+-  snapshot; six CHANGES_REQUIRED rounds fixed, two MINOR findings waived in
+-  the review record for `inj-i4-tests`).
+-- Current phase: I4 (`inj-i4-tests`) — fixture DLLs and host process, and
+-  end-to-end Wine tests on i686 and x86_64 covering LoadLibrary and
+-  ManualMap with both execution methods, failure injection with leak
+-  checks, and double-injection detection.
++- Previous pushed commit: `f56202e` (`inject: add fixture DLLs and
++  end-to-end Wine injection tests`).
++- Previous review task: `inj-i4-tests` (APPROVED, third snapshot; two
++  CHANGES_REQUIRED rounds fixed, three MINOR findings waived in the review
++  record and fixed with `inj-i5-linux-native-wine`).
++- Current phase: I5 (`inj-i5-linux-native-wine`, stretch) — the native
++  Linux -> 32-bit Windows PE under Wine path (`memdiver_inject::wine`):
++  LoadLibrary and ManualMap through `memdiver-call`'s wine32 mechanism at a
++  caller-supplied safe point, imports by remote export resolution, with the
++  opt-in `wine32-tests` end-to-end suite.
+ - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
+   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
+-  I3 (`inj-i3-windows-mechanism`).
+-- Next phase: I5 (`inj-i5-linux-native-wine`, stretch; the I1 design says
+-  "Go, with a narrow scope and hard stop conditions"), then I6
+-  (`inj-i6-release-prep`).
++  I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`).
++- Next phase: I6 (`inj-i6-release-prep`).
+ - Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
+   fixtures; every commit requires a blocking extraction review
+   (`extraction-review-gate`); nothing is published — the owner publishes in
+@@ -26,8 +25,12 @@
+   from the verified module lookup; dependency loads keep exit-code
+   semantics (api-set names). DL-008: TrustedDll trust marker; machine
+   match; entry establishment; native wide paths; identity at execution
+-  boundaries.
++  boundaries. DL-009: the allocation-failure leg is substituted (dead
++  target establishment failure + I3 guard tests). DL-010: the I5 mechanism
++  adaptations (EDX:EAX narrowing, no-handle VirtualAlloc/VirtualProtect,
++  header-derived module spans, dependency-load flow shape).
+   Library gaps: `docs/extraction/LIBRARY_GAPS.md` (GAPS-001 instruction-cache
+   flush, GAPS-002 wine32 safe-point selection, GAPS-003 preferred-base
+   allocation, GAPS-004 file identity, GAPS-005 PAGE_WRITECOPY protection,
+-  GAPS-006 region allocation base).
++  GAPS-006 region allocation base, GAPS-007 memdiver module enumeration
++  misses Wine 32-bit PE modules).
+diff --git a/docs/extraction/DECISION_LOG.md b/docs/extraction/DECISION_LOG.md
+index c4db83e..a6b64a3 100644
+--- a/docs/extraction/DECISION_LOG.md
++++ b/docs/extraction/DECISION_LOG.md
+@@ -185,3 +185,32 @@ written (missing dependency -> `manual_import`; write-without-read section ->
+ `manual_section_protect`) with set-based private-region leak proofs. If the
+ owner wants the literal leg, a fixture host with a scripted address-space
+ exhaustion mode is the follow-up.
++## DL-010 — I5 mechanism adaptations (task `inj-i5-linux-native-wine`)
++
++The native Linux -> Wine path keeps the source's flow semantics with four
++mechanism adaptations recorded here:
++
++1. **Call results are `EDX:EAX`** (memdiver-call's i386 ABI contract, the
++   full 64-bit return). Every callee on this path returns a 32-bit value in
++   `EAX`, so the path narrows every result to 32 bits and discards the
++   `EDX` residue.
++2. **In-target `VirtualAlloc`/`VirtualProtect` take no process handle**
++   (that is `VirtualAllocEx`/`VirtualProtectEx`); `FlushInstructionCache`
++   does take one and receives the `GetCurrentProcess()` pseudo handle.
++   The argument lists follow the in-target signatures exactly.
++3. **Module spans come from the PE headers at the `LoadLibraryW` result
++   base** (`SizeOfImage`), not the module list (GAPS-007). This is also the
++   api-set answer: the loader maps `api-ms-win-crt-*.dll` names onto their
++   real module and the headers at the returned base are that module's — the
++   exact analogue of the source's `GetProcAddress(hModule, ...)` on the
++   returned handle. The containment invariant survives as `rva <
++   SizeOfImage`.
++4. **Dependency loads keep the source's flow shape**: every dependency
++   resolves through `LoadLibraryW` first (a listed module short-circuits the
++   load, which also breaks the resolver's load cycle), and failures surface
++   under the caller's stage code (`manual_import` in the manual-map flow)
++   with the cause kept, mirroring the Windows path's wrapping.
++5. **`DllMain`'s `lpReserved` is 0**: the source's entry stub passes the
++   DLL path as the third argument (`entry.rs`, parity "entry: DllMain(base,
++   1, path)"), but `WineInjector::manual_map` receives image bytes without a
++   path. A path parameter would restore parity if the owner wants it.
+diff --git a/docs/extraction/LIBRARY_GAPS.md b/docs/extraction/LIBRARY_GAPS.md
+index c615396..db7f1b1 100644
+--- a/docs/extraction/LIBRARY_GAPS.md
++++ b/docs/extraction/LIBRARY_GAPS.md
+@@ -105,3 +105,25 @@ alongside base/size/state/type), so `mapping_exists` reproduces the source's
+ exact candidate filter and scan behaviour. The workaround is confined to the
+ FFI layer and used only where memdiver has no equivalent. Proposal for the
+ owner: `Region::allocation_base` would let the workaround go away.
++## GAPS-007 — memdiver: Linux module enumeration misses Wine 32-bit PE modules (task `inj-i5-linux-native-wine`)
++
++`Process::modules()` on Linux groups `/proc/<pid>/maps` entries by file
++identity and lists only files with an executable file-backed mapping. Wine
++(wow64, 32-bit PE under wine64) maps the sections of runtime-loaded 32-bit
++PE modules anonymously — only header and data pages stay file-backed
++(`r--`/`rw-`) — so a DLL loaded with `LoadLibraryW` does not appear in the
++module list and `Process::module_at` cannot see it. The observed extent on
++the tested Wine build: the main executable and runtime-loaded DLLs are
++invisible, while system modules (`kernel32.dll`, `ntdll.dll`,
++`kernelbase.dll`, ...) and Unix libraries are listed. The I5 path depends
++on that listing for `kernel32` (its resolver short-circuits through it);
++whether the main executable and builtins appear is Wine-build-specific, so
++the safe assumption is only that runtime-loaded 32-bit PE modules are
++missing.
++
++Impact on memdiver-inject's I5 path: module lookup by name and
++address-containment checks through `Module` are unavailable for 32-bit PE
++modules. The path derives the module span from the PE headers at the
++`LoadLibraryW` result base (`SizeOfImage`) instead, which also resolves
++api-set aliases authoritatively (see DL-010). A `memdiver` fix would make
++module-at-address and mapping scans work for Wine PE targets generally.
+diff --git a/memdiver-inject-tests/Cargo.toml b/memdiver-inject-tests/Cargo.toml
+index 76872ff..b9bf0b7 100644
+--- a/memdiver-inject-tests/Cargo.toml
++++ b/memdiver-inject-tests/Cargo.toml
+@@ -7,9 +7,19 @@ license.workspace = true
+ publish = false
+ description = "Injection fixtures and end-to-end tests for memdiver-inject"
+ 
++[features]
++# Runs the native-Linux-to-Wine-32-bit tests (the I5 stretch path). Requires
++# Wine, MinGW and prebuilt i686 fixtures; see tests/wine32.rs.
++wine32-tests = []
++
+ [dependencies]
+ memdiver.workspace = true
++memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
++memdiver-image.workspace = true
+ memdiver-inject = { path = "../memdiver-inject", version = "0.4.0" }
+ 
++[target.'cfg(target_os = "linux")'.dependencies]
++libc.workspace = true
++
+ [lints]
+ workspace = true
+diff --git a/memdiver-inject-tests/build.rs b/memdiver-inject-tests/build.rs
+index 8385cbe..a8c404b 100644
+--- a/memdiver-inject-tests/build.rs
++++ b/memdiver-inject-tests/build.rs
+@@ -185,6 +185,19 @@ fn main() {
+     set_section_characteristics(&writecopy, ".wcopy", 0x8000_0040);
+     clear_data_directory(&writecopy, 3);
+ 
++    // The leak checks rely on the failure fixtures being image-scale (the
++    // e2e bound is 3 MiB): a leaked map allocation is unmistakable against
++    // Wine's page-scale loader churn and thread stacks.
++    for fixture in [&bad_import, &writecopy] {
++        let (size_of_image, _) = pe_layout(fixture);
++        assert!(
++            size_of_image >= 3 * 1024 * 1024,
++            "{} is not fixture-scale (SizeOfImage {})",
++            fixture.display(),
++            size_of_image
++        );
++    }
++
+     let marker_rva = symbol_rva(&nm, &dll, "g_marker");
+     let tls_rva = symbol_rva(&nm, &dll, "g_tls_marker");
+     let (_, image_base) = pe_layout(&dll);
+diff --git a/memdiver-inject-tests/fixtures/fixture_dll.c b/memdiver-inject-tests/fixtures/fixture_dll.c
+index 54ac78a..d5dee04 100644
+--- a/memdiver-inject-tests/fixtures/fixture_dll.c
++++ b/memdiver-inject-tests/fixtures/fixture_dll.c
+@@ -2,8 +2,10 @@
+  * callback, and carries real imports (kernel32) plus base relocations. */
+ #include <windows.h>
+ 
+-volatile DWORD g_marker = 0;
+-volatile DWORD g_tls_marker = 0;
++/* Exported so the wine32 suite can resolve the marker RVAs from the PE
++ * export table (the Windows e2e suite uses the nm-derived env vars). */
++__declspec(dllexport) volatile DWORD g_marker = 0;
++__declspec(dllexport) volatile DWORD g_tls_marker = 0;
+ /* Forces creation of the TLS directory (native TLS on both MinGW arches). */
+ static __thread int tls_anchor = 1;
+ 
+diff --git a/memdiver-inject-tests/fixtures/fixture_host.c b/memdiver-inject-tests/fixtures/fixture_host.c
+index 2e2212e..dee6281 100644
+--- a/memdiver-inject-tests/fixtures/fixture_host.c
++++ b/memdiver-inject-tests/fixtures/fixture_host.c
+@@ -1,16 +1,28 @@
+-/* Fixture host process: the injection target. The main thread spins in a
+- * tight single-threaded loop (a sound thread-hijack target: no locks or
+- * shared state) and exits after two minutes as a safety net. The loop
+- * reads the tick count, which is a kernel32 call (a KUSER_SHARED_DATA fast
+- * path), so EIP makes brief excursions outside the image. */
++/* Fixture host process: the injection target. The main thread announces a
++ * safe point (the tick function's address) on stdout and then spins in a
++ * tight single-threaded loop, calling the tick function every iteration so
++ * the safe-point instruction is reached regularly (the wine32 call
++ * mechanism redirects the thread at the safe point). The loop is a sound
++ * thread-hijack target too: no locks or shared state. It exits after two
++ * minutes as a safety net. GetTickCount is a kernel32 call (a
++ * KUSER_SHARED_DATA fast path), so EIP makes brief excursions outside the
++ * image. */
++#include <stdio.h>
+ #include <windows.h>
+ 
+ volatile DWORD g_spin = 1;
++static volatile DWORD g_tick_sink;
++
++__attribute__((noinline)) void fixture_tick(void) {
++    g_tick_sink = GetTickCount();
++}
+ 
+ int main(void) {
++    printf("READY spin=%p\n", (void *)fixture_tick);
++    fflush(stdout);
+     DWORD start = GetTickCount();
+     while (g_spin && GetTickCount() - start < 120000) {
+-        /* Spin. */
++        fixture_tick();
+     }
+     return 0;
+ }
+diff --git a/memdiver-inject-tests/fixtures/fixture_writecopy.c b/memdiver-inject-tests/fixtures/fixture_writecopy.c
+index a6b94d4..2962a2f 100644
+--- a/memdiver-inject-tests/fixtures/fixture_writecopy.c
++++ b/memdiver-inject-tests/fixtures/fixture_writecopy.c
+@@ -13,5 +13,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
+     (void)reason;
+     (void)reserved;
+     wcopy_data[0] = 2;
++    big_blob[0] = 1;
+     return TRUE;
+ }
+diff --git a/memdiver-inject-tests/tests/wine32.rs b/memdiver-inject-tests/tests/wine32.rs
+new file mode 100644
+index 0000000..a28e271
+--- /dev/null
++++ b/memdiver-inject-tests/tests/wine32.rs
+@@ -0,0 +1,465 @@
++//! Native Linux caller into a 32-bit Windows PE under Wine: the I5 stretch
++//! suite for `memdiver_inject::wine`.
++//!
++//! This suite is opt-in because it needs Wine, MinGW and prebuilt i686
++//! fixtures:
++//!
++//! ```sh
++//! cargo build -p memdiver-inject-tests --target i686-pc-windows-gnu
++//! WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
++//!     cargo test -p memdiver-inject-tests --features wine32-tests --test wine32
++//! ```
++//!
++//! The fixture location is taken from `MEMDIVER_INJECT_WINE32_FIXTURE_DIR`
++//! or discovered under the workspace `target/i686-pc-windows-gnu` tree.
++//! The test process becomes a child subreaper so the PE-hosting process
++//! stays traceable after the `wine` launcher exits, and fixtures are
++//! serialized (one spinning 32-bit process at a time).
++
++#![cfg(all(target_os = "linux", feature = "wine32-tests"))]
++
++use std::collections::HashSet;
++use std::fs;
++use std::io::{BufRead, BufReader};
++use std::path::{Path, PathBuf};
++use std::process::{Child, Command, Stdio};
++use std::sync::{Mutex, Once, mpsc};
++use std::thread;
++use std::time::{Duration, Instant};
++
++use memdiver::{Address, Process, RegionKind};
++use memdiver_call::{CallAbi, CallOptions, RemoteCaller};
++use memdiver_image::PeImage;
++use memdiver_inject::InjectError;
++use memdiver_inject::wine::WineInjector;
++
++/// Value the fixture's `DllMain` writes at `g_marker`.
++const MARKER_VALUE: u32 = 0xC0FFEE01;
++
++/// Value the fixture's TLS callback writes at `g_tls_marker`.
++const TLS_MARKER_VALUE: u32 = 0xC0FFEE02;
++
++/// Serializes Wine fixtures: one prefix, one spinning 32-bit process.
++static SERIAL: Mutex<()> = Mutex::new(());
++
++/// Set once per test process.
++static SUBREAPER: Once = Once::new();
++
++fn init() {
++    SUBREAPER.call_once(|| {
++        // SAFETY: `PR_SET_CHILD_SUBREAPER` takes scalar arguments.
++        let _ = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
++    });
++}
++
++/// Walks up from the test binary to the cargo target directory.
++fn target_directory() -> PathBuf {
++    let executable = std::env::current_exe().expect("current executable");
++    for ancestor in executable.ancestors() {
++        if ancestor.join("i686-pc-windows-gnu").is_dir() {
++            return ancestor.to_path_buf();
++        }
++    }
++    panic!(
++        "could not locate the cargo target directory from {}; set \
++         MEMDIVER_INJECT_WINE32_FIXTURE_DIR to the fixture build output",
++        executable.display()
++    );
++}
++
++/// The directory holding the prebuilt i686 fixtures.
++fn fixture_dir() -> PathBuf {
++    if let Some(dir) = std::env::var_os("MEMDIVER_INJECT_WINE32_FIXTURE_DIR") {
++        return PathBuf::from(dir);
++    }
++    // Cargo keeps build-script outputs in `build/<pkg>/<hash>/out` (cargo
++    // 1.100 keeps test binaries under the build tree too, so walks anchored
++    // at `current_exe` cannot rely on the profile layout).
++    let build = target_directory()
++        .join("i686-pc-windows-gnu")
++        .join("debug")
++        .join("build")
++        .join("memdiver-inject-tests");
++    let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&build)
++        .expect("read i686 build directory")
++        .filter_map(|entry| entry.ok())
++        .map(|entry| entry.path().join("out"))
++        .filter(|out| out.join("fixture_host.exe").is_file())
++        .filter_map(|out| {
++            let modified = fs::metadata(&out).and_then(|meta| meta.modified()).ok()?;
++            Some((modified, out))
++        })
++        .collect();
++    candidates.sort();
++    candidates.pop().map(|(_, out)| out).unwrap_or_else(|| {
++        panic!(
++            "no fixture output under {}; run `cargo build -p memdiver-inject-tests \
++             --target i686-pc-windows-gnu` or set MEMDIVER_INJECT_WINE32_FIXTURE_DIR",
++            build.display()
++        )
++    })
++}
++
++/// Returns a writable Wine prefix.
++fn wine_prefix() -> PathBuf {
++    let prefix = std::env::var_os("MEMDIVER_INJECT_WINE32_WINEPREFIX")
++        .map(PathBuf::from)
++        .unwrap_or_else(|| target_directory().join("wine32-test-prefix"));
++    fs::create_dir_all(&prefix).expect("create Wine prefix");
++    prefix
++}
++
++/// The fixture DLL's file, parsed once for the marker RVAs and linked base.
++fn fixture_dll_bytes() -> Vec<u8> {
++    fs::read(fixture_dir().join("fixture_dll.dll")).expect("read fixture_dll.dll")
++}
++
++/// The RVA of an exported symbol in the fixture DLL.
++fn fixture_export_rva(file: &[u8], name: &str) -> u32 {
++    let image = PeImage::parse(file).expect("parse fixture_dll.dll");
++    image
++        .exports()
++        .expect("fixture exports")
++        .iter()
++        .find(|export| export.name.as_deref() == Some(name))
++        .unwrap_or_else(|| panic!("fixture export {name} missing"))
++        .rva
++}
++
++/// The fixture DLL's linked (preferred) image base.
++fn fixture_linked_base(file: &[u8]) -> u64 {
++    PeImage::parse(file)
++        .expect("parse fixture_dll.dll")
++        .image_base()
++}
++
++/// The Windows-side form of an absolute Linux path (the `Z:` drive maps to
++/// the Unix root).
++fn windows_path(path: &Path) -> String {
++    format!("Z:{}", path.display().to_string().replace('/', "\\"))
++}
++
++/// A spinning 32-bit Windows fixture hosted by Wine.
++struct WineHost {
++    launcher: Child,
++    pid: u32,
++    safe_point: u64,
++    _serial: std::sync::MutexGuard<'static, ()>,
++}
++
++impl WineHost {
++    fn spawn() -> Self {
++        let serial = SERIAL
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner());
++        init();
++        let host_exe = fixture_dir().join("fixture_host.exe");
++        let mut launcher = Command::new("wine")
++            .arg(&host_exe)
++            .env("WINEPREFIX", wine_prefix())
++            .env("WINEDEBUG", "-all")
++            .stdin(Stdio::null())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::null())
++            .spawn()
++            .expect("spawn wine; is Wine installed?");
++
++        let stdout = launcher.stdout.take().expect("fixture stdout");
++        let (sender, receiver) = mpsc::channel();
++        thread::spawn(move || {
++            let mut reader = BufReader::new(stdout);
++            loop {
++                let mut line = String::new();
++                match reader.read_line(&mut line) {
++                    Ok(0) => break,
++                    Ok(_) if line.starts_with("READY ") => {
++                        let _ = sender.send(line.trim().to_owned());
++                        break;
++                    }
++                    Ok(_) => {}
++                    Err(_) => break,
++                }
++            }
++        });
++        let ready = match receiver.recv_timeout(Duration::from_secs(30)) {
++            Ok(line) => line,
++            Err(_) => {
++                let _ = launcher.kill();
++                let _ = launcher.wait();
++                panic!("the Wine fixture did not print READY within 30s");
++            }
++        };
++        let safe_point = ready
++            .split_whitespace()
++            .find_map(|field| field.strip_prefix("spin="))
++            .and_then(|value| u64::from_str_radix(value.trim_start_matches("0x"), 16).ok())
++            .unwrap_or_else(|| panic!("READY line has no spin address: {ready}"));
++        let pid = find_pe_process(std::process::id(), launcher.id(), Duration::from_secs(30))
++            .unwrap_or_else(|| {
++                let _ = launcher.kill();
++                let _ = launcher.wait();
++                panic!("could not find the PE-hosting process");
++            });
++        Self {
++            launcher,
++            pid,
++            safe_point,
++            _serial: serial,
++        }
++    }
++
++    fn open(&self) -> WineInjector {
++        WineInjector::open(self.pid, Address::new(self.safe_point))
++            .unwrap_or_else(|error| panic!("WineInjector::open: {error:?}"))
++    }
++
++    fn alive(&self) -> bool {
++        Path::new(&format!("/proc/{}", self.pid)).exists()
++    }
++}
++
++impl Drop for WineHost {
++    fn drop(&mut self) {
++        // SAFETY: the PID is our descendant (subreaper) or the launcher's
++        // child; killing it is the test cleanup.
++        unsafe {
++            libc::kill(self.pid as i32, libc::SIGKILL);
++            let mut status = 0;
++            libc::waitpid(self.pid as i32, &mut status, 0);
++        }
++        let _ = self.launcher.kill();
++        let _ = self.launcher.wait();
++    }
++}
++
++/// Finds the Linux process hosting the PE (cmdline carries the Windows-side
++/// path `Z:\...`); scoped to our descendants via the parent chain.
++fn find_pe_process(parent: u32, launcher: u32, timeout: Duration) -> Option<u32> {
++    let deadline = Instant::now() + timeout;
++    while Instant::now() < deadline {
++        for entry in fs::read_dir("/proc").ok()? {
++            let Ok(entry) = entry else { continue };
++            let Some(pid) = entry
++                .file_name()
++                .to_str()
++                .and_then(|name| name.parse::<u32>().ok())
++            else {
++                continue;
++            };
++            let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
++                continue;
++            };
++            let cmdline = String::from_utf8_lossy(&cmdline).replace('\0', " ");
++            if !cmdline.contains("fixture_host") || !cmdline.contains("Z:\\") {
++                continue;
++            }
++            let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
++                continue;
++            };
++            // `stat` is `pid (comm) state ppid ...`; `comm` can contain
++            // spaces and parentheses, so split after the last ')'.
++            let ppid = stat
++                .rsplit_once(')')
++                .and_then(|(_, rest)| rest.split_whitespace().nth(1))
++                .and_then(|value| value.parse::<u32>().ok());
++            if ppid == Some(parent) || ppid == Some(launcher) {
++                return Some(pid);
++            }
++        }
++        thread::sleep(Duration::from_millis(25));
++    }
++    None
++}
++
++/// Reads a `u32` marker at `base + rva`.
++fn read_marker(process: &Process, base: u64, rva: u32) -> u32 {
++    let mut bytes = [0_u8; 4];
++    process
++        .read(Address::new(base + u64::from(rva)), &mut bytes)
++        .expect("read marker");
++    u32::from_le_bytes(bytes)
++}
++
++/// The settled private-region (base, size) set (Wine retires the remote
++/// call machinery asynchronously; 150 ms matches the Windows suite).
++fn private_regions(process: &Process) -> Vec<(u64, u64)> {
++    thread::sleep(Duration::from_millis(150));
++    let mut regions: Vec<(u64, u64)> = process
++        .regions()
++        .expect("regions")
++        .iter()
++        .filter(|region| region.kind() == RegionKind::Private)
++        .map(|region| (region.base().get(), region.size()))
++        .collect();
++    regions.sort_unstable();
++    regions
++}
++
++/// No allocation of fixture scale (the failure fixtures carry ~4 MiB of
++/// image) may appear or vanish across the failed map.
++const FIXTURE_SCALE: u64 = 3 * 1024 * 1024;
++
++fn assert_no_fixture_scale_leak(before: &[(u64, u64)], after: &[(u64, u64)]) {
++    let before_set: HashSet<(u64, u64)> = before.iter().copied().collect();
++    let after_set: HashSet<(u64, u64)> = after.iter().copied().collect();
++    for region in before_set.symmetric_difference(&after_set) {
++        assert!(
++            region.1 < FIXTURE_SCALE,
++            "a fixture-scale region changed across the failed map: {region:#x?}"
++        );
++    }
++    let total = |set: &[(u64, u64)]| -> u64 { set.iter().map(|(_, size)| size).sum() };
++    assert!(
++        total(after) < total(before) + FIXTURE_SCALE,
++        "private bytes grew by a fixture-scale amount across the failed map"
++    );
++}
++
++#[test]
++fn load_library_loads_the_fixture_dll_and_the_host_survives() {
++    let host = WineHost::spawn();
++    let injector = host.open();
++    let dll = fixture_dir().join("fixture_dll.dll");
++    let base = injector
++        .load_library(&windows_path(&dll))
++        .expect("LoadLibraryW");
++    assert_ne!(base, 0, "LoadLibraryW must return the module base");
++    // The load is verified through the target itself: `DllMain` wrote the
++    // marker at the returned base. (The module scan cannot see Wine 32-bit
++    // PE modules at all — GAPS-007 — so it is not the verifier here.)
++    let marker = read_marker(
++        injector.process(),
++        base,
++        fixture_export_rva(&fixture_dll_bytes(), "g_marker"),
++    );
++    assert_eq!(
++        marker, MARKER_VALUE,
++        "DllMain must have run at base {base:#x}"
++    );
++    assert!(host.alive(), "the target must survive the injection");
++}
++
++#[test]
++fn manual_map_runs_dllmain_and_the_tls_callback_with_relocations() {
++    let host = WineHost::spawn();
++    let injector = host.open();
++    let file = fixture_dll_bytes();
++    let base = injector.manual_map(&file).expect("manual map");
++    assert_ne!(
++        base,
++        fixture_linked_base(&file),
++        "the allocated base must differ from the linked base so relocations run"
++    );
++    assert_eq!(
++        read_marker(
++            injector.process(),
++            base,
++            fixture_export_rva(&file, "g_marker")
++        ),
++        MARKER_VALUE,
++        "DllMain must have run in the target"
++    );
++    assert_eq!(
++        read_marker(
++            injector.process(),
++            base,
++            fixture_export_rva(&file, "g_tls_marker")
++        ),
++        TLS_MARKER_VALUE,
++        "the TLS callback must have run in the target"
++    );
++    assert!(host.alive(), "the target must survive the injection");
++}
++
++#[test]
++fn remote_virtual_alloc_allocates_usable_memory() {
++    // The I5 design names this mechanism explicitly: remote allocation by
++    // calling `VirtualAlloc` in the target through `RemoteCaller::open_wine`
++    // (the in-target `VirtualAlloc` takes no process handle).
++    let host = WineHost::spawn();
++    let injector = host.open();
++    let virtual_alloc = injector
++        .resolve_export("kernel32.dll", "VirtualAlloc")
++        .expect("resolve VirtualAlloc");
++    let caller = RemoteCaller::open_wine(host.pid).expect("open_wine");
++    let options = CallOptions::new()
++        .with_abi(CallAbi::Stdcall)
++        .with_safe_point(Address::new(host.safe_point));
++    let address = caller
++        .call(
++            Address::new(virtual_alloc),
++            &[0x1000_0000, 0x1000, 0x3000, 0x04],
++            &options,
++        )
++        .expect("VirtualAlloc call")
++        & 0xFFFF_FFFF;
++    assert_eq!(address, 0x1000_0000, "VirtualAlloc must place the region");
++    let mut probe = [0_u8; 4];
++    injector
++        .process()
++        .read(Address::new(address), &mut probe)
++        .expect("the allocation must be readable");
++}
++
++#[test]
++fn forwarded_exports_resolve_through_the_target_module_list() {
++    let host = WineHost::spawn();
++    let injector = host.open();
++    // `GetLastError` is a forwarded export on Wine (kernel32 -> kernelbase
++    // or ntdll): the resolution must follow the chain and stay inside a
++    // module of the target.
++    let address = injector
++        .resolve_export("kernel32.dll", "GetLastError")
++        .expect("resolve GetLastError");
++    assert_ne!(address, 0);
++    let module = injector
++        .process()
++        .module_at(Address::new(address))
++        .expect("module_at")
++        .expect("the resolved address must lie in a module");
++    assert!(
++        module.contains(Address::new(address)),
++        "the containment invariant must hold"
++    );
++}
++
++#[test]
++fn a_missing_dependency_fails_cleanly_and_leaks_nothing() {
++    let host = WineHost::spawn();
++    let injector = host.open();
++    let file = fs::read(fixture_dir().join("fixture_bad_import.dll")).expect("read fixture");
++    let _ = injector
++        .manual_map(&file)
++        .expect_err("the dependency does not exist");
++    let before = private_regions(injector.process());
++    let error = injector
++        .manual_map(&file)
++        .expect_err("the dependency does not exist");
++    assert_eq!(error.code(), "manual_import");
++    let after = private_regions(injector.process());
++    assert_no_fixture_scale_leak(&before, &after);
++    assert!(host.alive(), "the target must survive the failed map");
++}
++
++#[test]
++fn a_dead_target_fails_cleanly_without_panicking() {
++    let host = WineHost::spawn();
++    let injector = host.open();
++    let pid = host.pid;
++    drop(host); // the process is gone before any remote call
++    let error: InjectError = injector
++        .load_library("Z:\\definitely_missing_xyz.dll")
++        .expect_err("the target is gone");
++    assert!(
++        !Path::new(&format!("/proc/{pid}")).exists(),
++        "the fixture must actually be gone"
++    );
++    assert!(
++        matches!(
++            error.code(),
++            "remote_call" | "load_library_failed" | "module_snapshot"
++        ),
++        "unexpected code: {}",
++        error.code()
++    );
++}
+diff --git a/memdiver-inject/Cargo.toml b/memdiver-inject/Cargo.toml
+index 7faec1a..ac628df 100644
+--- a/memdiver-inject/Cargo.toml
++++ b/memdiver-inject/Cargo.toml
+@@ -16,6 +16,7 @@ path = "src/lib.rs"
+ 
+ [dependencies]
+ memdiver.workspace = true
++memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
+ memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.4.0" }
+ memdiver-image.workspace = true
+ 
+diff --git a/memdiver-inject/src/inject.rs b/memdiver-inject/src/inject.rs
+index 0de56b5..a663eef 100644
+--- a/memdiver-inject/src/inject.rs
++++ b/memdiver-inject/src/inject.rs
+@@ -686,6 +686,60 @@ mod tests {
+         assert!(std::error::Error::source(&error).is_some());
+     }
+ 
++    #[test]
++    fn dependency_zero_exit_with_a_failed_lookup_keeps_the_cause() {
++        let error = load_library_outcome(
++            true,
++            0,
++            Err(InjectError::rejected(
++                "module_snapshot",
++                "enumeration broke",
++            )),
++            true,
++        )
++        .expect_err("lookup failed");
++        assert_eq!(error.code(), "load_library_failed");
++        assert_eq!(
++            error.to_string(),
++            "LoadLibraryW returned null; the runtime was not loaded"
++        );
++        assert!(
++            std::error::Error::source(&error).is_some(),
++            "the lookup cause must stay in the source chain"
++        );
++    }
++
++    #[test]
++    fn dependency_zero_exit_without_a_match_fails_with_the_source_semantics() {
++        let error = load_library_outcome(true, 0, Ok(None), true).expect_err("zero");
++        assert_eq!(error.code(), "load_library_failed");
++        assert_eq!(
++            error.to_string(),
++            "LoadLibraryW returned null; the runtime was not loaded"
++        );
++        assert!(std::error::Error::source(&error).is_none());
++    }
++
++    #[test]
++    fn dependency_nonzero_exit_succeeds_despite_a_failed_lookup() {
++        // The source's exit-code semantics: a nonzero exit code is the
++        // complete HMODULE and wins even when the lookup fails (api-set
++        // dependency names cannot be looked up under their alias).
++        assert_eq!(
++            load_library_outcome(
++                true,
++                0x1234,
++                Err(InjectError::rejected(
++                    "module_snapshot",
++                    "enumeration broke",
++                )),
++                true,
++            )
++            .expect("exit code is the HMODULE"),
++            0x1234
++        );
++    }
++
+     #[test]
+     fn pe32_matrix_keeps_the_source_semantics() {
+         assert_eq!(
+diff --git a/memdiver-inject/src/lib.rs b/memdiver-inject/src/lib.rs
+index 8898e18..7c24f43 100644
+--- a/memdiver-inject/src/lib.rs
++++ b/memdiver-inject/src/lib.rs
+@@ -28,14 +28,17 @@
+ //! # Status
+ //!
+ //! Under construction (extraction work package 3). The pure mapping core, the
+-//! error surface, the injection orchestration and both execution methods are
+-//! in place; end-to-end Wine tests and release preparation arrive in the
+-//! remaining phases. The public API is not stable yet.
++//! error surface, the injection orchestration, both execution methods, the
++//! end-to-end test suites and the native Linux -> Wine path (`wine`) are in
++//! place; release preparation arrives in the remaining phase. The public API
++//! is not stable yet.
+ //!
+ //! # Platform
+ //!
+-//! Compiles on every host; the injection flows run only when compiled for
+-//! Windows and fail closed as [`InjectError::Unsupported`] elsewhere.
++//! Compiles on every host. The Windows injection flows run only when
++//! compiled for Windows and fail closed as [`InjectError::Unsupported`]
++//! elsewhere; [`wine`] is the native Linux -> 32-bit Windows PE under Wine
++//! path (the I5 stretch).
+ 
+ #![forbid(unsafe_code)]
+ 
+@@ -50,6 +53,7 @@ mod mapping;
+ mod options;
+ #[cfg(test)]
+ mod test_image;
++pub mod wine;
+ 
+ pub use entry::{build_entry_stub, build_entry_stub_x64};
+ pub use error::{BothCauses, ExecutionError, InjectError};
+diff --git a/memdiver-inject/src/wine.rs b/memdiver-inject/src/wine.rs
+new file mode 100644
+index 0000000..66ad3d6
+--- /dev/null
++++ b/memdiver-inject/src/wine.rs
+@@ -0,0 +1,941 @@
++//! Native Linux caller into a 32-bit Windows PE under Wine: the I5 stretch
++//! path (design section 7).
++//!
++//! [`WineInjector`] opens the PE-hosting process through `memdiver` (positional
++//! reads and writes via `/proc/<pid>/mem`) and performs every execution step
++//! through `memdiver-call`'s Wine 32-bit mechanism ([`RemoteCaller`]): remote
++//! allocation, path writes, `LoadLibraryW`, `VirtualProtect`,
++//! `FlushInstructionCache`, TLS callbacks and `DllMain`. There is no Windows
++//! helper executable and no thread hijacking on this path (design scope:
++//! `HijackThread` needs thread-context access memdiver-call does not expose).
++//!
++//! Every call on this path uses the Microsoft `stdcall` convention (the
++//! Win32 entry points and `DllMain` are all `stdcall` on i386) and requires
++//! the caller-supplied safe point passed to [`WineInjector::open`]
++//! (memdiver-call semantics: without one a call only proceeds when the
++//! target's main thread happens to be stopped in 32-bit mode). Automatic
++//! safe-point selection does not exist in memdiver-call and is not attempted
++//! (GAPS-002).
++//!
++//! Target-side function addresses are resolved here because memdiver-call's
++//! `call_export` is `Unsupported` on the wine32 path: the dependency is
++//! loaded with `LoadLibraryW` (the source's flow shape), the module span
++//! comes from the PE headers at the returned base (GAPS-007: memdiver's
++//! module list cannot see Wine 32-bit PE modules), its in-memory image is
++//! parsed with `memdiver-image` ([`ImageLayout::Loaded`]), and forwarded
++//! exports are followed the same way. The resolved address must lie inside
++//! the remote image span (the source's containment invariant).
++//!
++//! Import resolution is the design-sanctioned adaptation: instead of the
++//! source's local-load + `verify_procedure` pipeline (which needs a Windows
++//! loader on the caller side), each import is resolved by remote export
++//! resolution against the dependency in the target. Dependencies the target
++//! has not loaded yet are loaded with `LoadLibraryW` first, exactly as the
++//! source's flow does.
++//!
++//! This path expresses page protections directly through `VirtualProtect`,
++//! so unlike the Windows mechanism it can request `PAGE_WRITECOPY` —
++//! GAPS-005 (memdiver's `Protection` cannot express write-without-read)
++//! does not bind here.
++
++use memdiver::{Address, Module, Process};
++use memdiver_call::{CallAbi, CallOptions, RemoteCaller};
++use memdiver_image::{Export, ImageLayout, PeImage};
++
++use crate::error::InjectError;
++use crate::mapping::{ImportKind, MappedImage, SectionProtection, section_protection};
++
++/// `GetCurrentProcess()`: the pseudo-handle `VirtualAlloc`, `VirtualProtect`
++/// and `FlushInstructionCache` accept for the calling process.
++const PSEUDO_PROCESS: u64 = 0xFFFF_FFFF;
++
++/// `MEM_COMMIT | MEM_RESERVE`.
++const MEM_COMMIT_RESERVE: u64 = 0x3000;
++
++/// `MEM_RELEASE`.
++const MEM_RELEASE: u64 = 0x8000;
++
++/// `DllMain`'s `DLL_PROCESS_ATTACH`.
++const DLL_PROCESS_ATTACH: u64 = 1;
++
++/// Maximum forwarded-export hops before the resolution is rejected.
++const MAX_FORWARDER_DEPTH: u32 = 8;
++
++/// Upper bound for a remote image read (a module larger than this is
++/// rejected instead of being pulled into the caller).
++const MAX_REMOTE_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
++
++/// `PAGE_*` constants for the source's seven-case `section_protection` table.
++const PAGE_NOACCESS: u64 = 0x01;
++const PAGE_READONLY: u64 = 0x02;
++const PAGE_READWRITE: u64 = 0x04;
++const PAGE_WRITECOPY: u64 = 0x08;
++const PAGE_EXECUTE: u64 = 0x10;
++const PAGE_EXECUTE_READ: u64 = 0x20;
++const PAGE_EXECUTE_READWRITE: u64 = 0x40;
++
++/// The `PAGE_*` value for one [`SectionProtection`] (the source's table).
++fn page_protection(protection: SectionProtection) -> u64 {
++    match protection {
++        SectionProtection::NoAccess => PAGE_NOACCESS,
++        SectionProtection::ReadOnly => PAGE_READONLY,
++        SectionProtection::ReadWrite => PAGE_READWRITE,
++        SectionProtection::WriteCopy => PAGE_WRITECOPY,
++        SectionProtection::Execute => PAGE_EXECUTE,
++        SectionProtection::ExecuteRead => PAGE_EXECUTE_READ,
++        SectionProtection::ExecuteReadWrite => PAGE_EXECUTE_READWRITE,
++    }
++}
++
++/// Whether an import/dependency name and a module file name refer to the
++/// same module: case-insensitive, compared as file names, with a bare name
++/// (no extension) matching the file stem ("KERNEL32" matches "kernel32.dll").
++fn module_name_matches(wanted: &str, module_name: &str) -> bool {
++    let wanted = wanted.rsplit(['/', '\\']).next().unwrap_or(wanted);
++    let module_name = module_name
++        .rsplit(['/', '\\'])
++        .next()
++        .unwrap_or(module_name);
++    if wanted.eq_ignore_ascii_case(module_name) {
++        return true;
++    }
++    strip_dll(wanted).eq_ignore_ascii_case(strip_dll(module_name))
++}
++
++/// Strips a trailing `.dll` for bare-name comparisons.
++fn strip_dll(name: &str) -> &str {
++    name.strip_suffix(".dll").unwrap_or(name)
++}
++
++/// Splits a forwarder string (`DLL.Function` or `DLL.#123`) at the last dot.
++fn split_forwarder(forwarder: &str) -> Option<(&str, ForwarderTarget<'_>)> {
++    let (module, target) = forwarder.rsplit_once('.')?;
++    if module.is_empty() {
++        return None;
++    }
++    if let Some(ordinal) = target.strip_prefix('#') {
++        let ordinal: u32 = ordinal.parse().ok()?;
++        Some((module, ForwarderTarget::Ordinal(ordinal)))
++    } else if target.is_empty() {
++        None
++    } else {
++        Some((module, ForwarderTarget::Named(target)))
++    }
++}
++
++/// How an export is identified during resolution.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum ExportTarget<'a> {
++    /// By name.
++    Named(&'a str),
++    /// By ordinal (already biased by the export base).
++    Ordinal(u32),
++}
++
++/// A best-effort remote allocation freed on drop.
++struct RemoteAllocation<'a> {
++    injector: &'a WineInjector,
++    address: u64,
++}
++
++impl RemoteAllocation<'_> {
++    /// The allocation's base address.
++    fn base(&self) -> u64 {
++        self.address
++    }
++}
++
++impl Drop for RemoteAllocation<'_> {
++    fn drop(&mut self) {
++        if self.address != 0 {
++            // Best effort: the call can fail only when the target is gone.
++            let _ = self.injector.call_resolved(
++                self.injector
++                    .resolve_api("VirtualFree", "manual_image_alloc")
++                    .unwrap_or(0),
++                &[self.address, 0, MEM_RELEASE],
++            );
++        }
++    }
++}
++
++/// A native Linux caller driving a 32-bit Windows PE under Wine.
++///
++/// See the [module documentation](self) for the mechanism, the required
++/// caller-supplied safe point and the design-sanctioned deviations from the
++/// Windows-side flows.
++pub struct WineInjector {
++    caller: RemoteCaller,
++    options: CallOptions,
++    /// Set while a dependency load is in progress: the load path must not
++    /// re-enter itself (resolving `LoadLibraryW` needs `kernel32`, and if
++    /// that module is not listed — GAPS-007 — an unguarded load cycle
++    /// recursed without bound).
++    in_load: std::sync::atomic::AtomicBool,
++    /// Parsed export tables by module span, so one remote read serves every
++    /// import of a dependency and every API resolution (the source's
++    /// `GetProcAddress` is a local lookup per name).
++    export_cache: ExportCache,
++}
++
++impl std::fmt::Debug for WineInjector {
++    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        formatter
++            .debug_struct("WineInjector")
++            .field("pid", &self.caller.process().pid())
++            .field("safe_point", &self.options.safe_point())
++            .finish()
++    }
++}
++
++impl WineInjector {
++    /// Opens the process hosting a 32-bit Windows PE under Wine.
++    ///
++    /// `pid` is the Linux PID of the PE-hosting process (not the `wine`
++    /// launcher). `safe_point` is the 32-bit instruction address the target's
++    /// main thread reaches regularly (memdiver-call semantics).
++    ///
++    /// # Errors
++    ///
++    /// Returns [`InjectError`] with code `open_process` when the target
++    /// cannot be opened and `unsupported` when the target is not a 32-bit
++    /// Windows PE under Wine.
++    pub fn open(pid: u32, safe_point: Address) -> Result<Self, InjectError> {
++        let caller = RemoteCaller::open_wine(pid).map_err(|error| match &error {
++            memdiver_call::Error::Unsupported { .. } => InjectError::Unsupported {
++                operation: "open_wine",
++                reason: "the target is not a 32-bit Windows PE under Wine",
++            },
++            _ => InjectError::memory("open_process", error),
++        })?;
++        let options = CallOptions::new()
++            .with_abi(CallAbi::Stdcall)
++            .with_safe_point(safe_point);
++        Ok(Self {
++            caller,
++            options,
++            in_load: std::sync::atomic::AtomicBool::new(false),
++            export_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
++        })
++    }
++
++    /// The target process (for module scans and reads).
++    pub fn process(&self) -> &Process {
++        self.caller.process()
++    }
++
++    /// Calls `LoadLibraryW` in the target with a Windows-side path and
++    /// returns the loaded module's base (`HMODULE`).
++    ///
++    /// The path is written into the target as a UTF-16 string; the source's
++    /// semantics stand: a null return fails with `load_library_failed`.
++    ///
++    /// # Errors
++    ///
++    /// Returns [`InjectError`] with code `load_library_failed` when the API
++    /// cannot be resolved or the load fails, `remote_alloc`/`remote_write`
++    /// for memory-operation failures, and `remote_call` when the call itself
++    /// does not complete.
++    pub fn load_library(&self, windows_path: &str) -> Result<u64, InjectError> {
++        let load_library_w = self.resolve_api("LoadLibraryW", "load_library_failed")?;
++        let wide = wide_string(windows_path);
++        let allocation = self.remote_alloc(wide.len(), "remote_alloc")?;
++        write_checked(
++            self.process(),
++            Address::new(allocation.base()),
++            &wide,
++            "remote_write",
++            "remote_write_mismatch",
++        )?;
++        let base = self.call_resolved(load_library_w, &[allocation.base()])?;
++        if base == 0 {
++            return Err(InjectError::rejected(
++                "load_library_failed",
++                "LoadLibraryW returned null; the runtime was not loaded",
++            ));
++        }
++        Ok(base)
++    }
++
++    /// Manually maps `file` (a PE32 DLL) into the target and runs its TLS
++    /// callbacks and `DllMain`, returning the remote base.
++    ///
++    /// The image is built with the shared [`MappedImage`] core (relocations
++    /// applied for the allocated base), imports are resolved by remote export
++    /// resolution (loading missing dependencies with `LoadLibraryW` first),
++    /// and the source's write-with-read-back and protection discipline is
++    /// kept. The TLS setup (`TlsAlloc`, the index write, the callbacks) and
++    /// `DllMain` run like the source's entry stub; `DllMain` returning
++    /// `FALSE` fails with the source-aligned [`InjectError::Entry`]
++    /// (`manual_entry_failed`).
++    ///
++    /// # Errors
++    ///
++    /// Returns [`InjectError`] with the source-aligned codes: `manual_pe`
++    /// for image rejections, `manual_import` for import resolution,
++    /// `manual_image_alloc`, `manual_image_write`/
++    /// `manual_write_mismatch`, `manual_header_protect`/
++    /// `manual_section_protect`, `manual_cache_flush`, `manual_tls`,
++    /// `manual_entry_failed` and `remote_call`; Win32 `FALSE`/null failures
++    /// carry the target's `GetLastError` code ([`InjectError::Platform`]).
++    /// Failures before the executor phase free the allocation (including
++    /// the flush, like the Windows flow); a failure inside the executor
++    /// phase (TlsAlloc, callbacks, `DllMain`) keeps the image and its
++    /// allocation mapped for inspection ([`InjectError::Entry`]'s contract,
++    /// the source's ambiguous-outcome discipline).
++    pub fn manual_map(&self, file: &[u8]) -> Result<u64, InjectError> {
++        // Validation before the first target allocation, exactly like the
++        // Windows flow: the input budget, the full MappedImage rejection set
++        // at a validation base (GAPS-003's base-0 pass), and the 32-bit-only
++        // scope of this path. `validated.bytes` is `SizeOfImage` of the
++        // validated image, so no unvalidated size reaches `VirtualAlloc`.
++        if file.len() > crate::mapping::MAX_IMAGE_BYTES {
++            return Err(InjectError::ImageTooLarge);
++        }
++        let validated = MappedImage::new(file, 0)
++            .map_err(|error| InjectError::rejected("manual_pe", error.to_string()))?;
++        if validated.pe.is_64_bit() {
++            return Err(InjectError::Unsupported {
++                operation: "manual_map",
++                reason: "the Wine stretch path is 32-bit only (design section 7)",
++            });
++        }
++        let allocation = self.remote_alloc(validated.bytes.len(), "manual_image_alloc")?;
++        let base = allocation.base();
++        let mut image = MappedImage::new(file, base)
++            .map_err(|error| InjectError::rejected("manual_pe", error.to_string()))?;
++
++        // TLS setup resolves before the write (the source's order): a
++        // malformed TLS directory or an unresolvable `TlsAlloc` is a static
++        // `manual_tls` rejection and frees the allocation.
++        let tls = image
++            .tls()
++            .map_err(|error| InjectError::rejected("manual_tls", error.to_string()))?;
++        let tls_alloc = if tls.is_some() {
++            self.resolve_api("TlsAlloc", "manual_tls")?
++        } else {
++            0
++        };
++
++        // Imports: load missing dependencies, resolve each symbol in the
++        // target and patch the IAT slots in the mapped bytes (PE32 slots,
++        // the source's 4-byte stride). The dependency's export table is
++        // read and parsed once per dependency (the resolver caches it).
++        let plan = crate::mapping::import_plan(&image)
++            .map_err(|error| InjectError::rejected("manual_import", error.to_string()))?;
++        for dependency in &plan {
++            // The dependency loads here (exactly as the source's flow loads
++            // every dependency before resolving); its span serves every
++            // import from it.
++            let span = self.module_span(&dependency.dll, "manual_import")?;
++            for entry in &dependency.entries {
++                let address = match &entry.kind {
++                    ImportKind::Named(name) => self.resolve_export_in_span(
++                        &dependency.dll,
++                        &span,
++                        ExportTarget::Named(name),
++                        "manual_import",
++                        0,
++                    )?,
++                    ImportKind::Ordinal(ordinal) => self.resolve_export_in_span(
++                        &dependency.dll,
++                        &span,
++                        ExportTarget::Ordinal(*ordinal),
++                        "manual_import",
++                        0,
++                    )?,
++                };
++                let value = u32::try_from(address).map_err(|_| {
++                    InjectError::rejected("manual_import", "import address does not fit PE32")
++                })?;
++                let slot = entry.iat_offset as usize;
++                let end = slot.checked_add(4).ok_or_else(|| {
++                    InjectError::rejected("manual_import", "import address table overflow")
++                })?;
++                image
++                    .bytes
++                    .get_mut(slot..end)
++                    .ok_or_else(|| {
++                        InjectError::rejected("manual_import", "import address table overflow")
++                    })?
++                    .copy_from_slice(&value.to_le_bytes());
++            }
++        }
++
++        // Write the image and verify it like the source's remote writes
++        // (the source's map-write code is `manual_image_write`).
++        write_checked(
++            self.process(),
++            Address::new(base),
++            &image.bytes,
++            "manual_image_write",
++            "manual_write_mismatch",
++        )?;
++
++        // Protections: headers read-only, sections per the source's table,
++        // each with its own stage code like the source's protect step.
++        self.remote_protect(
++            base,
++            u64::from(image.pe.size_of_headers),
++            PAGE_READONLY,
++            "manual_header_protect",
++        )?;
++        for section in &image.pe.sections {
++            let size = u64::from(section.loaded_size());
++            if size == 0 {
++                continue;
++            }
++            let protection = page_protection(section_protection(section));
++            self.remote_protect(
++                base + u64::from(section.virtual_address),
++                size,
++                protection,
++                "manual_section_protect",
++            )?;
++        }
++
++        // The flush is outside the executor (the Windows flow frees the
++        // image when the flush fails); the executor phase — TlsAlloc, the
++        // index write, the TLS callbacks, `DllMain` — is one unit whose
++        // failure outcome is ambiguous, so the image and its allocation are
++        // kept for inspection there (InjectError::Entry's contract; the
++        // Windows flow keeps both allocations when the executor reports a
++        // failure).
++        self.flush_image(&image)?;
++        let execution = self.run_tls_and_entry(&image, tls, tls_alloc);
++        std::mem::forget(allocation);
++        execution?;
++        Ok(base)
++    }
++
++    /// Flushes the target's instruction cache over the mapped image.
++    fn flush_image(&self, image: &MappedImage) -> Result<(), InjectError> {
++        let flush = self.resolve_api("FlushInstructionCache", "manual_cache_flush")?;
++        let flushed = self.call_resolved(
++            flush,
++            &[PSEUDO_PROCESS, image.base, image.pe.size_of_image as u64],
++        )?;
++        if flushed == 0 {
++            return Err(self.os_error("manual_cache_flush", "FlushInstructionCache returned FALSE"));
++        }
++        Ok(())
++    }
++
++    /// The source's entry stub as direct calls: `TlsAlloc` (the returned
++    /// index stored at `AddressOfIndex`), the TLS callbacks, then `DllMain`
++    /// (`lpReserved` is 0 here; the source passes the DLL path — recorded
++    /// as DL-010 item 5, this API receives no path).
++    fn run_tls_and_entry(
++        &self,
++        image: &MappedImage,
++        tls: Option<crate::mapping::TlsInfo>,
++        tls_alloc: u64,
++    ) -> Result<(), InjectError> {
++        if let Some(tls) = tls {
++            let index = self.call_resolved(tls_alloc, &[])?;
++            if index == u64::from(u32::MAX) {
++                return Err(InjectError::rejected("manual_tls", "TlsAlloc failed"));
++            }
++            self.process()
++                .write_value(Address::new(tls.index_address), index as u32)
++                .map_err(|source| InjectError::memory("manual_tls", source))?;
++            self.run_tls_callbacks(image, tls)?;
++        }
++        let entry_rva = u64::from(image.pe.entry_point_rva);
++        if entry_rva != 0 {
++            let entry_address = image.base + entry_rva;
++            let result = self.call_resolved(entry_address, &[image.base, DLL_PROCESS_ATTACH, 0])?;
++            if result == 0 {
++                return Err(InjectError::Entry);
++            }
++        }
++        Ok(())
++    }
++
++    /// Runs the mapped image's TLS callbacks (`DllMain` order: callbacks
++    /// first).
++    fn run_tls_callbacks(
++        &self,
++        image: &MappedImage,
++        tls: crate::mapping::TlsInfo,
++    ) -> Result<(), InjectError> {
++        let array_offset = tls
++            .callbacks
++            .checked_sub(image.base)
++            .and_then(|offset| usize::try_from(offset).ok())
++            .ok_or_else(|| {
++                InjectError::rejected("manual_tls", "callback array outside the image")
++            })?;
++        let mut offset = array_offset;
++        loop {
++            let end = offset.checked_add(4).ok_or_else(|| {
++                InjectError::rejected("manual_tls", "callback array outside the image")
++            })?;
++            let slot = image.bytes.get(offset..end).ok_or_else(|| {
++                InjectError::rejected("manual_tls", "callback array outside the image")
++            })?;
++            let mut callback_bytes = [0_u8; 4];
++            callback_bytes.copy_from_slice(slot);
++            let callback = u64::from(u32::from_le_bytes(callback_bytes));
++            if callback == 0 {
++                return Ok(());
++            }
++            self.call_resolved(callback, &[image.base, DLL_PROCESS_ATTACH, 0])?;
++            offset = end;
++        }
++    }
++
++    /// Resolves a named export of a loaded module to its address in the
++    /// target, following forwarded exports through the target's module list.
++    ///
++    /// This is the I5 replacement for `GetProcAddress` (memdiver-call's
++    /// `call_export` is `Unsupported` on the wine32 path). The resolved
++    /// address must lie inside its remote module (the source's containment
++    /// invariant).
++    ///
++    /// # Errors
++    ///
++    /// Returns [`InjectError`] with code `manual_import` when the module is
++    /// not loaded, the export is missing, the forwarder chain is malformed
++    /// or too deep, or the address lies outside the remote module;
++    /// `remote_read` when the module image cannot be read.
++    pub fn resolve_export(&self, module_name: &str, export_name: &str) -> Result<u64, InjectError> {
++        self.resolve_export_in(
++            module_name,
++            ExportTarget::Named(export_name),
++            "manual_import",
++        )
++    }
++
++    /// The image span of a dependency: loaded with `LoadLibraryW` exactly as
++    /// the source's flow loads every dependency, then bounded by the PE
++    /// headers at the returned base.
++    ///
++    /// The span comes from the headers rather than the module list because
++    /// memdiver's Linux module enumeration cannot see Wine 32-bit PE modules
++    /// (GAPS-007): their sections are mapped anonymously, so no executable
++    /// file-backed mapping exists to group. The `LoadLibraryW` base is
++    /// authoritative — it is also how api-set names (`api-ms-win-crt-*.dll`)
++    /// resolve: the loader maps them onto their real module, and the headers
++    /// at the returned base are that module's (the exact analogue of the
++    /// source's `GetProcAddress(hModule, ...)` on the returned handle).
++    fn module_span(&self, name: &str, code: &'static str) -> Result<ModuleSpan, InjectError> {
++        // A listed module short-circuits the load (and breaks the cycle:
++        // loading needs `LoadLibraryW`, whose resolution must not load
++        // `kernel32` again).
++        if let Some(module) = self.find_module(name)? {
++            return self.span_at(module.base().get(), code);
++        }
++        // The load path is not re-entrant: a nested load means the resolver
++        // itself needs a module that is not listed, which fails cleanly
++        // instead of recursing without bound.
++        if self.in_load.swap(true, std::sync::atomic::Ordering::AcqRel) {
++            return Err(InjectError::rejected(
++                code,
++                format!("dependency is not loaded: {name}"),
++            ));
++        }
++        let loaded = self.load_library(name).map_err(|error| {
++            if error.code() == code {
++                error
++            } else {
++                InjectError::rejected_with_source(code, error.to_string(), error)
++            }
++        });
++        self.in_load
++            .store(false, std::sync::atomic::Ordering::Release);
++        self.span_at(loaded?, code)
++    }
++
++    /// Finds a listed module by dependency/file name.
++    fn find_module(&self, name: &str) -> Result<Option<Module>, InjectError> {
++        let modules = self
++            .process()
++            .modules()
++            .map_err(|source| InjectError::memory("module_snapshot", source))?;
++        Ok(modules
++            .into_iter()
++            .find(|module| module_name_matches(name, module.name())))
++    }
++
++    /// The image span at `base`, from the PE headers (`SizeOfImage`).
++    fn span_at(&self, base: u64, code: &'static str) -> Result<ModuleSpan, InjectError> {
++        let mut headers = [0_u8; 0x400];
++        self.process()
++            .read(Address::new(base), &mut headers)
++            .map_err(|source| InjectError::memory("remote_read", source))?;
++        let size = pe_size_of_image(&headers)
++            .ok_or_else(|| InjectError::rejected(code, "malformed remote PE headers"))?;
++        Ok(ModuleSpan { base, size })
++    }
++
++    /// Resolves a Win32 API used by this path (`VirtualAlloc`, ...).
++    fn resolve_api(&self, name: &str, code: &'static str) -> Result<u64, InjectError> {
++        self.resolve_export_in("kernel32.dll", ExportTarget::Named(name), code)
++    }
++
++    /// Resolves one export in a loaded module, following forwarded exports
++    /// through the target (bounded hops). The resolved address must lie
++    /// inside its remote image span (the source's containment check).
++    fn resolve_export_in(
++        &self,
++        module_name: &str,
++        target: ExportTarget<'_>,
++        code: &'static str,
++    ) -> Result<u64, InjectError> {
++        self.resolve_export_depth(module_name, target, code, 0)
++    }
++
++    fn resolve_export_depth(
++        &self,
++        module_name: &str,
++        target: ExportTarget<'_>,
++        code: &'static str,
++        depth: u32,
++    ) -> Result<u64, InjectError> {
++        if depth >= MAX_FORWARDER_DEPTH {
++            return Err(InjectError::rejected(
++                code,
++                "forwarded export chain is too deep",
++            ));
++        }
++        let span = self.module_span(module_name, code)?;
++        self.resolve_export_in_span(module_name, &span, target, code, depth)
++    }
++
++    /// Resolves one export within a known image span.
++    fn resolve_export_in_span(
++        &self,
++        module_name: &str,
++        span: &ModuleSpan,
++        target: ExportTarget<'_>,
++        code: &'static str,
++        depth: u32,
++    ) -> Result<u64, InjectError> {
++        let exports = self.remote_exports(span, code)?;
++        let export = exports
++            .iter()
++            .find(|export| match target {
++                ExportTarget::Named(name) => export.name.as_deref() == Some(name),
++                ExportTarget::Ordinal(ordinal) => export.ordinal == ordinal,
++            })
++            .ok_or_else(|| {
++                InjectError::rejected(code, format!("export not found in {module_name}"))
++            })?;
++        if let Some(forwarder) = &export.forwarder {
++            let (forward_module, forward_target) = split_forwarder(forwarder)
++                .ok_or_else(|| InjectError::rejected(code, "malformed forwarded export"))?;
++            let forward_target = match forward_target {
++                ForwarderTarget::Named(name) => ExportTarget::Named(name),
++                ForwarderTarget::Ordinal(ordinal) => ExportTarget::Ordinal(ordinal),
++            };
++            return self.resolve_export_depth(forward_module, forward_target, code, depth + 1);
++        }
++        if u64::from(export.rva) >= span.size {
++            return Err(InjectError::rejected(
++                code,
++                "resolved export lies outside the remote module",
++            ));
++        }
++        Ok(span.base + u64::from(export.rva))
++    }
++
++    /// The parsed export table of a remote module image (cached by span: one
++    /// remote read and parse per module, however many names resolve in it).
++    fn remote_exports(
++        &self,
++        span: &ModuleSpan,
++        code: &'static str,
++    ) -> Result<std::sync::Arc<Vec<Export>>, InjectError> {
++        let key = (span.base, span.size);
++        {
++            let cache = self
++                .export_cache
++                .lock()
++                .unwrap_or_else(|poisoned| poisoned.into_inner());
++            if let Some(exports) = cache.get(&key) {
++                return Ok(std::sync::Arc::clone(exports));
++            }
++        }
++        if span.size == 0 || span.size > MAX_REMOTE_IMAGE_BYTES {
++            return Err(InjectError::rejected(
++                code,
++                "remote module image size is out of range",
++            ));
++        }
++        let mut bytes = vec![0_u8; span.size as usize];
++        self.process()
++            .read(Address::new(span.base), &mut bytes)
++            .map_err(|source| InjectError::memory("remote_read", source))?;
++        let image = PeImage::parse_with_layout(&bytes, ImageLayout::Loaded)
++            .map_err(|error| InjectError::rejected(code, error.to_string()))?;
++        let exports = std::sync::Arc::new(
++            image
++                .exports()
++                .map_err(|error| InjectError::rejected(code, error.to_string()))?,
++        );
++        self.export_cache
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner())
++            .insert(key, std::sync::Arc::clone(&exports));
++        Ok(exports)
++    }
++
++    /// Allocates remote memory with `VirtualAlloc` (`lpAddress`, `dwSize`,
++    /// `flAllocationType`, `flProtect` — unlike `VirtualAllocEx` the in-target
++    /// API takes no process handle).
++    fn remote_alloc(
++        &self,
++        size: usize,
++        code: &'static str,
++    ) -> Result<RemoteAllocation<'_>, InjectError> {
++        let virtual_alloc = self.resolve_api("VirtualAlloc", code)?;
++        let address = self.call_resolved(
++            virtual_alloc,
++            &[0, size as u64, MEM_COMMIT_RESERVE, PAGE_READWRITE],
++        )?;
++        if address == 0 {
++            return Err(self.os_error(code, "VirtualAlloc returned null"));
++        }
++        Ok(RemoteAllocation {
++            injector: self,
++            address,
++        })
++    }
++
++    /// Changes page protection with `VirtualProtect` (`lpAddress`, `dwSize`,
++    /// `flNewProtect`, `lpflOldProtect` — no process handle). This path can
++    /// express `PAGE_WRITECOPY`, GAPS-005 notwithstanding. A `FALSE` return
++    /// fails the map closed under `code`, like the source's protect step.
++    fn remote_protect(
++        &self,
++        address: u64,
++        size: u64,
++        protection: u64,
++        code: &'static str,
++    ) -> Result<(), InjectError> {
++        let virtual_protect = self.resolve_api("VirtualProtect", code)?;
++        // The old-protection out parameter: a scratch dword in the target.
++        let scratch = self.remote_alloc(4, code)?;
++        let ok = self.call_resolved(
++            virtual_protect,
++            &[address, size, protection, scratch.base()],
++        )?;
++        if ok == 0 {
++            return Err(self.os_error(
++                code,
++                "VirtualProtect returned FALSE; the protection change failed",
++            ));
++        }
++        Ok(())
++    }
++
++    /// Reports a `FALSE`/null Win32 failure with the target's
++    /// `GetLastError` code (the source's `last_win32_error` discipline:
++    /// errors keep the OS error code and the operation context). Falls back
++    /// to a plain rejection when the code cannot be read.
++    fn os_error(&self, code: &'static str, message: &str) -> InjectError {
++        let os_code = self
++            .resolve_api("GetLastError", code)
++            .and_then(|function| self.call_resolved(function, &[]));
++        match os_code {
++            Ok(os_code) if os_code != 0 => InjectError::Platform {
++                code,
++                os_code: os_code as u32,
++            },
++            _ => InjectError::rejected(code, message),
++        }
++    }
++
++    /// Calls a resolved stdcall function in the target with the shared
++    /// safe-point options.
++    ///
++    /// The mechanism returns `EDX:EAX` per the i386 ABI (memdiver-call
++    /// semantics); every callee on this path returns a 32-bit value in `EAX`,
++    /// so the result is narrowed and the `EDX` residue discarded.
++    fn call_resolved(&self, function: u64, args: &[u64]) -> Result<u64, InjectError> {
++        if function == 0 {
++            return Err(InjectError::rejected(
++                "remote_call",
++                "function address could not be resolved",
++            ));
++        }
++        self.caller
++            .call(Address::new(function), args, &self.options)
++            .map(|result| result & 0xFFFF_FFFF)
++            .map_err(|error| InjectError::memory("remote_call", error))
++    }
++}
++
++/// Parsed export tables by module span (one remote read per module).
++type ExportCache =
++    std::sync::Mutex<std::collections::HashMap<(u64, u64), std::sync::Arc<Vec<Export>>>>;
++
++/// A module image span in the target (base and `SizeOfImage`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct ModuleSpan {
++    /// The load address.
++    base: u64,
++    /// `SizeOfImage` from the PE headers.
++    size: u64,
++}
++
++/// Reads `SizeOfImage` from PE headers in memory (`e_lfanew` + optional
++/// header), or `None` when the bytes are not PE headers.
++fn pe_size_of_image(headers: &[u8]) -> Option<u64> {
++    if headers.get(0..2)? != b"MZ" {
++        return None;
++    }
++    let lfanew = u32::from_le_bytes(headers.get(0x3c..0x40)?.try_into().ok()?) as usize;
++    let signature = lfanew.checked_add(4)?;
++    let optional = lfanew.checked_add(24)?;
++    if headers.get(lfanew..signature)? != b"PE\0\0" {
++        return None;
++    }
++    let magic_end = optional.checked_add(2)?;
++    let magic = u16::from_le_bytes(headers.get(optional..magic_end)?.try_into().ok()?);
++    if magic != 0x10b {
++        return None;
++    }
++    let size_start = optional.checked_add(56)?;
++    let size_end = optional.checked_add(60)?;
++    let size = u32::from_le_bytes(headers.get(size_start..size_end)?.try_into().ok()?) as u64;
++    Some(size)
++}
++
++/// The target form of a forwarded export.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum ForwarderTarget<'a> {
++    /// By name.
++    Named(&'a str),
++    /// By ordinal.
++    Ordinal(u32),
++}
++
++/// Encodes `value` as a NUL-terminated UTF-16LE string.
++fn wide_string(value: &str) -> Vec<u8> {
++    let mut bytes: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
++    bytes.extend_from_slice(&0_u16.to_le_bytes());
++    bytes
++}
++
++/// Writes `bytes` at `address` and verifies them by reading them back (the
++/// source's write discipline and codes).
++fn write_checked(
++    process: &Process,
++    address: Address,
++    bytes: &[u8],
++    code: &'static str,
++    mismatch_code: &'static str,
++) -> Result<(), InjectError> {
++    process
++        .write(address, bytes)
++        .map_err(|source| InjectError::memory(code, source))?;
++    let mut read_back = vec![0_u8; bytes.len()];
++    if let Err(source) = process.read(address, &mut read_back) {
++        return Err(InjectError::rejected_with_source(
++            mismatch_code,
++            format!("{code}: remote bytes did not read back exactly"),
++            source,
++        ));
++    }
++    if read_back != bytes {
++        return Err(InjectError::rejected(
++            mismatch_code,
++            format!("{code}: remote bytes did not read back exactly"),
++        ));
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn module_names_match_by_file_name_and_bare_stem() {
++        assert!(module_name_matches("KERNEL32.dll", "kernel32.dll"));
++        assert!(module_name_matches("KERNEL32", "kernel32.dll"));
++        assert!(module_name_matches("kernel32.dll", "KERNEL32"));
++        assert!(!module_name_matches("KERNEL32", "ntdll.dll"));
++        assert!(!module_name_matches("kernel32.dll", "kernel32stub.dll"));
++    }
++
++    #[test]
++    fn forwarder_strings_split_at_the_last_dot() {
++        assert_eq!(
++            split_forwarder("KERNEL32.Sleep"),
++            Some(("KERNEL32", ForwarderTarget::Named("Sleep")))
++        );
++        assert_eq!(
++            split_forwarder("api-ms-win-crt-runtime-l1-1-0.dll.#123"),
++            Some((
++                "api-ms-win-crt-runtime-l1-1-0.dll",
++                ForwarderTarget::Ordinal(123)
++            ))
++        );
++        assert_eq!(split_forwarder("KERNEL32."), None);
++        assert_eq!(split_forwarder(".Sleep"), None);
++        assert_eq!(split_forwarder("KERNEL32.#x"), None);
++    }
++
++    #[test]
++    fn pe_size_of_image_reads_the_optional_header() {
++        let mut headers = vec![0_u8; 0x200];
++        headers[0..2].copy_from_slice(b"MZ");
++        headers[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
++        headers[0x80..0x84].copy_from_slice(b"PE\0\0");
++        let optional = 0x80 + 24;
++        headers[optional..optional + 2].copy_from_slice(&0x10b_u16.to_le_bytes());
++        headers[optional + 56..optional + 60].copy_from_slice(&0x1f000_u32.to_le_bytes());
++        assert_eq!(pe_size_of_image(&headers), Some(0x1f000));
++    }
++
++    #[test]
++    fn pe_size_of_image_rejects_malformed_headers() {
++        assert_eq!(pe_size_of_image(&[]), None);
++        assert_eq!(pe_size_of_image(&[0_u8; 8]), None);
++        let mut headers = vec![0_u8; 0x200];
++        headers[0..2].copy_from_slice(b"MZ");
++        headers[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
++        // Not a PE signature.
++        assert_eq!(pe_size_of_image(&headers), None);
++        headers[0x80..0x84].copy_from_slice(b"PE\0\0");
++        let optional = 0x80 + 24;
++        // PE32+ magic is out of scope for this path's parser.
++        headers[optional..optional + 2].copy_from_slice(&0x20b_u16.to_le_bytes());
++        assert_eq!(pe_size_of_image(&headers), None);
++        // A wild e_lfanew stays inside the parser's failure path.
++        headers[0x3c..0x40].copy_from_slice(&0xffff_fff0_u32.to_le_bytes());
++        assert_eq!(pe_size_of_image(&headers), None);
++    }
++
++    #[test]
++    fn wide_strings_are_nul_terminated_utf16_le() {
++        assert_eq!(wide_string("Ab"), vec![0x41, 0x00, 0x62, 0x00, 0x00, 0x00]);
++        assert_eq!(wide_string(""), vec![0x00, 0x00]);
++    }
++
++    #[test]
++    fn page_protection_matches_the_source_table() {
++        assert_eq!(page_protection(SectionProtection::NoAccess), PAGE_NOACCESS);
++        assert_eq!(page_protection(SectionProtection::ReadOnly), PAGE_READONLY);
++        assert_eq!(
++            page_protection(SectionProtection::ReadWrite),
++            PAGE_READWRITE
++        );
++        assert_eq!(
++            page_protection(SectionProtection::WriteCopy),
++            PAGE_WRITECOPY
++        );
++        assert_eq!(page_protection(SectionProtection::Execute), PAGE_EXECUTE);
++        assert_eq!(
++            page_protection(SectionProtection::ExecuteRead),
++            PAGE_EXECUTE_READ
++        );
++        assert_eq!(
++            page_protection(SectionProtection::ExecuteReadWrite),
++            PAGE_EXECUTE_READWRITE
++        );
++    }
++}
+diff --git a/reports/inj-i4-tests/verification.txt b/reports/inj-i4-tests/verification.txt
+index 741ca2a..4c5fcfb 100644
+--- a/reports/inj-i4-tests/verification.txt
++++ b/reports/inj-i4-tests/verification.txt
+@@ -120,6 +120,7 @@ What Wine cannot prove
+ 
+ Known cosmetic notes
+   build.rs: fixture sources are compiled by MinGW gcc (the host clang LSP
+-  cannot parse windows.h; not an error). The workspace manifest warns about
+-  the unused memdiver-inject dependency of memdiver-inject-tests (its tests
+-  use it; same pre-existing pattern as memdiver-call-tests).
++  cannot parse windows.h; not an error). Cargo's default manifest
++  unused_dependencies check notes the unused memdiver-inject dependency of
++  memdiver-inject-tests (its tests use it; same pre-existing pattern as
++  memdiver-call-tests) in build output.
+diff --git a/reports/inj-i5-linux-native-wine/verification.txt b/reports/inj-i5-linux-native-wine/verification.txt
+new file mode 100644
+index 0000000..e5c81a5
+--- /dev/null
++++ b/reports/inj-i5-linux-native-wine/verification.txt
+@@ -0,0 +1,169 @@
++Task: inj-i5-linux-native-wine (plan memdiver-inject-development I5, stretch)
++Revision: third snapshot (round-2 review fixes)
++
++Round-2 review fixes (all findings addressed)
++  MAJOR the TLS setup now runs like the source's entry stub: TlsAlloc is
++  resolved in the target (pre-write, failing statically as manual_tls) and
++  called in the executor phase, with the returned index stored at
++  AddressOfIndex before the callbacks (a failed TlsAlloc is manual_tls,
++  matching docs/inject-design.md's TLS-setup failure mode).
++  MAJOR validation precedes the first target allocation exactly like the
++  Windows flow (flow.rs:136-152): the input budget (ImageTooLarge), the
++  full MappedImage rejection set at the GAPS-003 base-0 validation pass,
++  and the 32-bit-only scope all reject before VirtualAlloc, and the
++  allocation size comes from the validated image (no untrusted SizeOfImage
++  reaches the target).
++  MAJOR the TLS directory is extracted before the write (the source's
++  order), so a malformed TLS directory is a static manual_tls rejection
++  that frees the allocation instead of a post-write keep.
++  MINOR write-stage mismatch codes follow the write code (remote_write ->
++  remote_write_mismatch on the load path; manual_image_write ->
++  manual_write_mismatch on the map path).
++  MINOR Win32 FALSE/null failures (VirtualAlloc, VirtualProtect,
++  FlushInstructionCache) carry the target's GetLastError code as
++  InjectError::Platform (the source's last_win32_error discipline).
++  MINOR pe_size_of_image uses checked arithmetic throughout (a wild
++  e_lfanew cannot overflow a 32-bit usize); a 0xffff_ffff e_lfanew case was
++  added to the tests.
++  MINOR the crate and module docs no longer claim the flows are
++  Windows-only or that modules are located via the module list (GAPS-007
++  and DL-010 wording).
++  MINOR GAPS-007's scope is corrected: runtime-loaded 32-bit PE modules
++  are invisible; the main executable and builtins are Wine-build-specific
++  (the path depends on kernel32 being listed).
++  MINOR DL-010 records item 5: DllMain's lpReserved is 0 here (the source
++  passes the DLL path; this API receives no path).
++  MINOR one remote read/parse per module now serves all its imports and
++  API resolutions (the resolver caches parsed export tables by span).
++
++Failure-disposition precision (supersedes the round-1 wording)
++  Failures before the executor phase free the allocation: validation,
++  TLS-setup resolution and extraction, import resolution, the image write,
++  the protection changes, and the flush (the Windows flow frees on flush
++  failure, flow.rs:176-182). A failure inside the executor phase
++  (TlsAlloc call, index write, TLS callbacks, DllMain) keeps the image and
++  its allocation mapped for inspection (InjectError::Entry's contract; the
++  Windows flow keeps both allocations when the executor reports a failure,
++  flow.rs:265-272). Known remaining cost characteristic (reviewed, not
++  blocking): each Win32 resolution re-loads kernel32 through the load path
++  and each section protect allocates a scratch dword; correct but not
++  optimized.
++
++Round-1 review fixes (all findings addressed)
++  MAJOR DllMain-FALSE (and any execution-phase failure) now keeps the image
++  and its allocation mapped for inspection (the source's ambiguous-outcome
++  discipline; InjectError::Entry's documented contract; the Windows flow
++  keeps both allocations there). Pre-execution failures still free.
++  MAJOR VirtualProtect's BOOL result is checked (FALSE fails the map closed)
++  and the stage code is passed explicitly per call site
++  (manual_header_protect for the headers, manual_section_protect for
++  sections) instead of being inferred from the protection value.
++  MAJOR write-stage codes match the source's per-flow assignment
++  (manual_image_write for the map write; remote_write for the load path)
++  and the load path now performs the source's read-back verification, so
++  manual_write_mismatch can fire there too.
++  MAJOR the resolver load cycle is bounded: the load path is not
++  re-entrant (AtomicBool guard) and a nested load — the GAPS-007 case where
++  kernel32 itself is not listed — fails cleanly with
++  "dependency is not loaded" instead of recursing until the stack
++  overflows.
++  MINOR FlushInstructionCache's BOOL is checked and its failure code is the
++  Windows flow's manual_cache_flush (documented in manual_map's error
++  list); the TLS callback read uses a fixed array copy instead of expect;
++  the unit-test count is corrected (40); memdiver-inject-tests/Cargo.toml
++  keeps its trailing newline; pe_size_of_image has malformed-input unit
++  tests.
++
++Scope of this snapshot
++  memdiver-inject/src/wine.rs: the native Linux -> 32-bit Windows PE under
++  Wine path (`WineInjector`), driven entirely through `memdiver` (positional
++  /proc/<pid>/mem reads and writes) and `memdiver-call`'s wine32 mechanism
++  (every execution step is a remote call at a caller-supplied safe point).
++  `load_library` (Windows-side path, UTF-16 written into the target,
++  source's null-failure semantics), `manual_map` (PE32-only; the shared
++  MappedImage core with relocations for the allocated base, imports by
++  remote export resolution with on-demand dependency loads, write with
++  read-back verification, the source's header/section protection order,
++  FlushInstructionCache, TLS callbacks, then DllMain with the source's
++  FALSE-failure semantics), and public `resolve_export` (the GetProcAddress
++  replacement: in-target export resolution with forwarded exports followed
++  and the containment invariant kept). HijackThread is out of scope by
++  design (no thread-context access in memdiver-call), x64 Wine targets are
++  out of scope (design section 7).
++  memdiver-inject-tests/tests/wine32.rs: the opt-in end-to-end suite
++  (feature wine32-tests; subreaper + serialized fixtures; fixture location
++  from MEMDIVER_INJECT_WINE32_FIXTURE_DIR or the target tree; the fixture
++  host announces its safe point in a READY line, matching the
++  memdiver-call-tests precedent).
++  Fixtures: fixture_host.c now spins through a per-tick function (the safe
++  point must be an address reached REGULARLY; a loop inside one function
++  entry is never re-entered), fixture_dll.c exports its markers (the
++  wine32 suite resolves the marker RVAs from the PE export table).
++  Carried fixes (waived I4 MINORs): the dependency failure arms of
++  load_library_outcome are unit-tested (cause kept, source semantics,
++  nonzero-exit success); the writecopy fixture references its big_blob and
++  build.rs asserts the failure fixtures are fixture-scale (>= 3 MiB
++  SizeOfImage); the I4 cosmetic note about the unused-dependency warning is
++  reworded to cargo's default manifest check.
++
++Mechanism adaptations (recorded as DL-010)
++  Call results narrow EDX:EAX to 32 bits (the i386 contract); the in-target
++  VirtualAlloc/VirtualProtect take no process handle (VirtualAllocEx does);
++  module spans derive from the PE headers at the LoadLibraryW result base
++  (GAPS-007: memdiver's Linux module enumeration cannot see Wine 32-bit PE
++  modules; this also resolves api-set aliases authoritatively); dependency
++  loads keep the source's flow shape with the caller's stage code and the
++  cause kept.
++
++End-to-end suite (tests/wine32.rs, Linux host + Wine + prebuilt i686
++fixtures; 6 tests, --test-threads=1)
++  load_library loads the fixture DLL (verified through the DllMain marker
++  at the returned base — the module scan cannot see Wine 32-bit PE modules,
++  GAPS-007) and the host survives; manual_map runs DllMain and the TLS
++  callback with relocations applied (asserted base differs from the linked
++  base) and the host survives; remote VirtualAlloc through
++  RemoteCaller::open_wine allocates usable memory (the design-named
++  mechanism, with the no-handle argument form); forwarded exports resolve
++  through the target (kernel32!GetLastError follows its chain and stays
++  inside a module, containment enforced); a missing dependency fails with
++  manual_import and leaks nothing fixture-scale (the settled private-region
++  symmetric difference bound at 3 MiB against ~4 MiB fixtures, 150 ms
++  settle for Wine's asynchronous thread-stack retirement); a dead target
++  fails cleanly without panicking.
++
++Unit tests (memdiver-inject/src/wine.rs, host)
++  forwarder splitting (name and #ordinal forms), NUL-terminated UTF-16LE
++  encoding, the seven-case PAGE_* table, module file-name matching.
++
++Gates run (all PASS)
++  cargo fmt --all -- --check
++  cargo clippy --workspace --all-targets --all-features -- -D warnings
++  cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
++  cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
++  cargo test --workspace (host; memdiver-inject now 42 unit tests:
++  mapping 17, inject 11, wine 6, options 4, entry 2, error 2 —
++  flow/imports are cfg(windows))
++  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
++  WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all
++    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
++    cargo test --workspace --target x86_64-pc-windows-gnu
++  WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all
++    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine
++    cargo test --workspace --target i686-pc-windows-gnu
++  WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all
++    cargo test -p memdiver-inject-tests --features wine32-tests --test wine32
++    -- --test-threads=1   (6 tests, stable across 3 consecutive runs)
++
++What Wine cannot prove
++  Native Windows behaviour is not covered by this path at all (it is the
++  Windows suite's domain). The wine32 mechanism's own limits apply: every
++  call is a thread redirect at the safe point with memdiver-call's
++  timeout/failure semantics; a target whose main thread never reaches the
++  safe point cannot be driven (GAPS-002: no automatic safe-point
++  selection). Wine's wow64 mapping model is what GAPS-007 describes.
++
++Known cosmetic notes
++  The host clang LSP cannot parse windows.h in the fixture C files (MinGW
++  gcc builds them; not an error). Cargo's default manifest
++  unused_dependencies check notes the test crates' dependency entries in
++  build output.
+### END DIFF
