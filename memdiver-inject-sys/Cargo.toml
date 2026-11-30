@@ -15,5 +15,17 @@ documentation = "https://docs.rs/memdiver-inject-sys"
 name = "memdiver_inject_sys"
 path = "src/lib.rs"
 
+[target.'cfg(windows)'.dependencies]
+memdiver.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
 [lints]
 workspace = true

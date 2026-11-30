@@ -109,11 +109,16 @@ version = "0.4.0"
 dependencies = [
  "memdiver",
  "memdiver-image",
+ "memdiver-inject-sys",
 ]
 
 [[package]]
 name = "memdiver-inject-sys"
 version = "0.4.0"
+dependencies = [
+ "memdiver",
+ "windows-sys",
+]
 
 [[package]]
 name = "memdiver-local"

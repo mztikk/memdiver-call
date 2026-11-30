@@ -277,3 +277,129 @@ New tests for the generalisation (not from the source): PE32+ mapping and
 DIR64 relocations, x64 entry stub, error-code stability, `same_file`/
 normalisation, protection mapping table, and the end-to-end fixture suites of
 I4.
+## 9. Mechanism coverage and intentional deviations (`inj-i3-windows-mechanism`)
+
+Every source stage code survives as a stable `InjectError::code` /
+`ExecutionError::code` / `SysError` code with its message preserved:
+
+| Source area | Codes (verbatim) | Ported to |
+| --- | --- | --- |
+| `execution.rs` remote thread | `remote_thread`, `remote_wait`, `remote_thread_timeout`, `remote_exit_code` | `memdiver-inject-sys::windows::InjectorHandle::remote_thread` |
+| `execution.rs` hijack | `thread_snapshot`, `hijack_no_thread`, `hijack_open_thread`, `hijack_suspend`, `hijack_already_suspended`, `hijack_get_context`, `hijack_alloc`, `hijack_write`, `hijack_write_mismatch`, `hijack_cache_flush`, `hijack_set_context`, `hijack_resume`, `hijack_result`, `hijack_thread_exited`, `hijack_timeout`, `hijack_wait`, `hijack_confirm_suspend`, `hijack_confirm_context`, `hijack_confirm`, `hijack_confirm_timeout` | `InjectorHandle::hijack_thread` + `confirm_trampoline_returned` (i686) |
+| `manual_map.rs` remote load | `path_too_long`, `remote_alloc`, `remote_write`, `remote_write_mismatch`, `load_library_failed` | `memdiver_inject::inject::remote_load_library` |
+| `manual_map.rs` remote map | `manual_image_too_large`, `manual_pe`, `manual_image_alloc`, `manual_import`, `manual_tls`, `manual_image_write`, `manual_write_mismatch`, `manual_header_protect`, `manual_section_protect`, `manual_cache_flush`, `manual_stub_alloc`, `manual_stub_write`, `manual_context_write`, `manual_path_write`, `manual_entry`, `manual_entry_failed` | `memdiver_inject::flow::manual_map` + `write_verified` |
+| `win.rs` pre-checks | `open_process`, `module_snapshot`, `already_loaded` report | `Injector::open` / `is_loaded` / `mapping_exists` |
+
+Cleanup discipline (`keep` on ambiguous outcomes — deliberately leaked
+remote allocations), the failure message texts
+(`"...argument memory was left allocated"`, `"...allocations were left in
+place"`, `"; entry stage=N"` enrichment, `"{code}: remote bytes did not read
+back exactly"`), the SuspendedThread resume guard, the trampoline
+confirmation loop and the report shape (`module: Option<u64>`) are preserved.
+
+Message accuracy (scope of "preserved"): every source stage code is verbatim
+and every stable source message is verbatim. The combined `Display` of the
+error type renders `{code}: {message}` for platform and memdiver-sourced
+failures (the source printed code and message as separate report fields);
+I/O failures render `read DLL: {io error}` exactly as the source's
+`manual_read` message, with the path kept programmatically. Raw OS codes are
+kept either in the message (`Win32 error N (0xN)`, sys-owned failures) or in
+the source chain (memdiver-owned failures).
+
+Intentional deviations (each reasoned; none weakens a source rejection):
+
+1. **OS-code message shape.** Failures owned by the sys FFI keep the source's
+   `Win32 error N (0xN)` rendering (`SysError`); failures surfacing through
+   `memdiver` render `{code}: {memdiver error}` with the raw OS code in the
+   source chain instead of in the message. Sanctioned by design section 5.
+   Read-back failures across the map keep the source's mismatch message and
+   attach the I/O cause in the source chain (composite failures keep both
+   causes, per the workspace error policy).
+2. **`PAGE_WRITECOPY` unrepresentable** (GAPS-005): `WriteCopy` sections pass
+   `Protection::WRITE` alone; memdiver rejects the protection change and the
+   map fails closed with `manual_section_protect`.
+3. **`AllocationBase` scan filter** (GAPS-006): restored exactly via a narrow
+   `VirtualQueryEx` primitive in `memdiver-inject-sys`; the only remaining
+   change is the scan ceiling — the source scanned `0x10000..0x8000_0000`
+   (its PE32 world), while x64 targets scan to the Windows x64 user-mode
+   limit `0x0000_8000_0000_0000`, where the last real region ends the loop
+   (additive widening).
+4. **x64 verified lookup** (DL-007): on x64 the `LoadLibraryW` module base is
+   derived from the verified module lookup (the DWORD exit code is
+   truncated); the source's zero-DWORD failure semantics remain the fallback
+   and a failed lookup keeps its cause under the specified message. On PE32
+   the source semantics stand unchanged (no lookup runs).
+5. **Additive bitness rejection** (DL-007): manual map rejects
+   image/target-bitness mismatch as `Unsupported` before touching the target,
+   and HijackThread rejects a 64-bit *target* (an i686 build must not hijack
+   an x64 process) as well as a non-i686 *build*.
+6. **Dependency loads** are verified against the module list on x64 (bare
+   dependency names match by file name; the top-level DLL never falls back to
+   name matching) so a truncated exit code cannot falsely fail a dependency;
+   on PE32 the source's exit-code check stands. Failure precedence matches
+   the source exactly up to entry resolution: descriptor read, dependency
+   load, local load, module refresh, then the thunk walk. Within one
+   dependency the thunk table is fully walked before its entries resolve,
+   so the *order* of two independent failures inside one dependency (a
+   malformed later thunk vs. an earlier unresolvable import) can differ from
+   the source while the same failures are produced with the same messages.
+7. **Hijack resume-failure strengthening.** The source restores the original
+   `EIP` after a failed `ResumeThread` without checking the restore and
+   reports `argument_in_use = false`; the port checks the restore and, when
+   it fails, keeps the trampoline allocation and reports
+   `argument_in_use = true` (the thread may resume into the trampoline at any
+   time). Same code (`hijack_resume`); when the restore also fails, the
+   message names both OS codes (composite failure) and the resume code leads.
+8. **Trampoline confirmation strengthening.** The source ignores
+   `ResumeThread` failures inside `confirm_trampoline_returned` and can
+   report success with the thread left suspended; the port reports
+   `hijack_confirm_resume` with the OS code instead; when the
+   context read also failed, both OS codes appear in the message and the
+   context error is captured before the resume can overwrite it.
+9. **Trust boundary and target-match enforcement** (DL-008). The source is
+   a CLI that assumes a trusted DLL and a same-architecture helper. The
+   library API states the trust boundary: manual-map resolution loads every
+   dependency into the injector process (running their `DllMain` in the
+   caller's address space), so `Injector::inject` takes a `TrustedDll`
+   declaration (`unsafe fn` is impossible under `forbid(unsafe_code)`). The
+   declaration is not validation: dependency names come from the input PE
+   and resolve through the standard loader search order, and the API
+   documents that the caller must control that resolution context.
+   Additive rejections: the injector build's machine architecture must
+   match the target's (the main executable is positively identified by its
+   file name against the process name — the module table is sorted by load
+   address — and its PE header must fit inside the module; only explicit
+   I386/I386 and AMD64/AMD64 pairings are accepted, anything unestablished
+   fails closed as `Unsupported`), and every remote-thread start address is
+   established as valid in the target before use: the injector's
+   `LoadLibraryW` address must lie inside the same module file, at the same
+   base, in the target (both the LoadLibrary method and the manual-map
+   dependency loads run that address; the generated stub is established by
+   construction; `Unsupported`). The sys hijack entry verifies that its
+   process handle, memory handle and thread pid name the same target
+   (`hijack_target_mismatch`) and that the opened thread still belongs to
+   the target after `OpenThread` (thread-id recycling; the handle carries
+   the query right `GetProcessIdOfThread` needs, and a failed query keeps
+   its own Win32 code as `hijack_thread_owner` instead of masquerading as a
+   mismatch). The DLL path is validated and passed to the loader and the
+   entry stub as the lossless native wide form with embedded NULs rejected
+   (`path_invalid`, before any precheck runs) and the stub path write is
+   bounded against the stub allocation before it is issued
+   (`path_too_long`). Path-identity decisions compare normalised native wide
+   forms and handle identity (the handle fallback terminates wide units at
+   its FFI boundary) — lossy display strings are never evidence of identity
+   — and the execution boundaries (entry establishment, the refreshed
+   import cache) require handle identity outright: normalised equality is
+   not proof of identity in a case-sensitive directory. The import cache
+   rechecks the refreshed snapshot so a reused base cannot impersonate a
+   cached module. The x64 mapping scan keeps the source's skip-64-KiB rule
+   for ordinary gaps but treats other query failures as terminal
+   (`manual_scan` with the OS code) instead of scanning an unbounded
+   address space, and a failed stage read after an entry failure is kept as
+   the second cause (`BothCauses`) beside the source's message. None of
+   these weaken a source rejection.
+
+Stayed in Grimoire (parity section 5, unchanged): the CLI contract and its
+tests (`main.rs`), the loader policy and runner tests
+(`grimoire-loader/src/inject.rs`), `Report` JSON shaping, `PeImage` error
+messages behind `manual_pe`, and Wine launcher/runner behaviour.

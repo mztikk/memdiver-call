@@ -16,6 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 memdiver.workspace = true
+memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.4.0" }
 memdiver-image.workspace = true
 
 [lints]

@@ -106,3 +106,51 @@ slots of the matching width. Bitness is taken from the optional-header magic
 rejected (memdiver-image rejects them at parse; the mapping check is defence
 in depth) with the preserved machine rejection. Both are additive: no
 rejection or message of the PE32 path changed.
+## DL-007 — x64 load verification, dependency-load checks and bitness coherence (task `inj-i3-windows-mechanism`)
+
+The x64 `LoadLibraryW` result is a DWORD-truncated HMODULE (design section 3),
+so on x64 the module base is derived from the verified module lookup and the
+zero-DWORD failure semantics of the source are kept as the fallback matrix
+(successful lookup wins; lookup failure with zero exit fails with the
+preserved `load_library_failed` message; lookup failure with nonzero exit
+fails with an extended message). On PE32 the source's exact semantics stand
+(exit code is the complete HMODULE). The same verified lookup is applied to
+dependency loads inside import resolution (bare dependency names match by
+file name), so a truncated exit code can never falsely fail a dependency.
+Additive rejection: manual map refuses images whose bitness does not match
+the target process (`Unsupported`) before touching the target — the source
+had no x64 world; executing the entry stub would corrupt a mismatched
+target. No source rejection or message is weakened.
+## DL-008 — trust boundary, architecture matching and target matching (task `inj-i3-windows-mechanism`, review round 2)
+
+Three enforceable boundaries the Grimoire CLI assumed but a library cannot:
+(1) manual-map import resolution loads every dependency into the injector
+process with `LoadLibraryW`, executing each dependency's `DllMain` in the
+caller's address space; `Injector::inject` therefore takes a `TrustedDll`
+declaration — the caller's explicit trust statement for both processes
+(`unsafe fn` cannot express this under `forbid(unsafe_code)`). The
+declaration is not validation: dependency names come from the input PE and
+resolve through the standard loader search order, so the API documents that
+the caller must control that resolution context, and the declared path is
+passed to the loader losslessly (native wide form) with embedded NULs
+rejected (`path_invalid`). (2) The
+injector's build width must match the target process: the `LoadLibraryW`
+address is resolved in the injector and the entry stubs are build-specific
+machine code; mismatches are rejected as `Unsupported` before touching the
+target. (3) The sys hijack entry verifies that its process handle, memory
+handle and thread pid name the same target (`hijack_target_mismatch`), and
+that the opened thread still belongs to the target after `OpenThread`
+(thread-id recycling). Supporting invariants, all fail-closed: the machine
+architecture (not just pointer width) must match between injector and
+target, with the main executable positively identified by name and its PE
+header bounds-checked; every remote-thread start address must be
+established as valid in the target (same module file and base) on every
+path that runs it; the thread-owner query carries its own access right and
+distinguishes a failed query from a mismatch; the DLL path travels as the
+lossless native wide form with embedded NULs rejected before any precheck;
+the entry-stub path write is bounded before it is issued; path identity is
+decided on native wide forms plus handle identity (strict identity at
+execution boundaries), with the import cache rechecked against refreshed
+module snapshots; the x64 scan treats non-gap query failures as terminal;
+and composite failures keep both causes. All are additive rejections; no
+source rejection weakens.

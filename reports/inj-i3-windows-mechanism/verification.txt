@@ -1,0 +1,119 @@
+Task: inj-i3-windows-mechanism (plan memdiver-inject-development I3)
+Revision: seventh snapshot (round-6 review fixes)
+
+Scope of this revision
+  Unchanged from revision six except the round-6 fixes below: the Windows
+  mechanism (memdiver-inject-sys) and orchestration (memdiver-inject) as
+  described there, with all remote memory through memdiver::Process, all
+  FFI/unsafe in the -sys crate with per-block SAFETY comments whose
+  preconditions the safe wrappers enforce, and the source's codes and stable
+  messages preserved (parity list section 9).
+
+Round-6 review fixes (all findings addressed)
+  BLOCKER the machine check did not establish the main executable -> the
+  executable is positively identified by its file name matching the process
+  name (the module table is sorted by load address), the PE header reads
+  are bounds-checked against the module size, and only explicit I386/I386
+  and AMD64/AMD64 pairings are accepted (Other(_) never matches).
+  BLOCKER the entry check covered only Method::LoadLibrary -> the
+  LoadLibraryW address is established in the target on every path that runs
+  it (the manual-map dependency loads use the same address through the
+  import resolver); the generated stub remains established by construction.
+  BLOCKER OpenThread lacked the query right for GetProcessIdOfThread ->
+  THREAD_QUERY_LIMITED_INFORMATION is requested, a failed owner query keeps
+  its own Win32 code (hijack_thread_owner) and is not confused with a
+  confirmed mismatch (hijack_target_mismatch).
+  MAJOR normalised-path equality could bypass identity -> the execution
+  boundaries (establish_remote_entry, the refreshed import-cache recheck)
+  require handle identity outright (same_file_identity); lexical matching
+  stays only where the source used it.
+  MAJOR the x64 scan could step unboundedly on persistent query failure ->
+  ordinary gaps (ERROR_INVALID_PARAMETER) keep the source's skip-64-KiB
+  rule; any other query failure is terminal with the OS code
+  (manual_scan).
+  MAJOR WAIT_FAILED captured GetLastError after formatting -> the wait
+  error is recorded immediately after the wait, before anything else runs.
+  MAJOR a failed stage read dropped its typed cause -> both causes are kept
+  (new BothCauses carrier) beside the source's exact message.
+  MINOR the machine test compared build_machine() with itself -> replaced
+  by classify_pe_machine assertions for I386/AMD64, an unknown machine
+  (ARM64), and malformed headers.
+
+Ported tests (Grimoire 26 unit tests -> where they live now)
+  execution.rs (2): parses_execution_names_and_rejects_unknown_values ->
+  memdiver-inject/src/options.rs (+ method names, round-trip, defaults);
+  trampoline_restores_through_original_eip_and_uses_stdcall ->
+  memdiver-inject-sys/src/trampoline.rs host test.
+  manual_map.rs (5): all ported in inj-i2-mapping-core (mapping.rs/entry.rs
+  tests).
+  main.rs (4) and grimoire-loader inject.rs (15): stay with the Grimoire CLI
+  and loader policy layers (parity section 5).
+
+Regression tests (cumulative)
+  Host: x64 matrix (verified lookup wins for both DWORD values; zero-DWORD
+  + failed lookup keeps the source message; nonzero + failed lookup gets the
+  extended message; lookup failure keeps its cause under the specified
+  message for both DWORD values), PE32 matrix, trampoline context overflow,
+  SysError cause/recode.
+  Windows (run under Wine): wide-name and ordinal validation, zero-start
+  rejection, kept allocations stay committed after the guard is gone and
+  dropped allocations are released to MEM_FREE (real memdiver allocations
+  against the test's own process, queried with VirtualQueryEx),
+  first-section raw-size guard, stub path-boundary rejection, context-slot
+  narrowing rejection, two names for one file matched by handle identity,
+  import-cache identity recheck rejecting a reused base, PE machine
+  classification (I386/AMD64/unknown/malformed).
+  Live execution and retention against fixture processes is I4's.
+
+Gates run (all PASS)
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -D warnings
+  cargo check --workspace --all-targets --target x86_64-pc-windows-gnu
+  cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+  cargo check --workspace --all-targets --target i686-pc-windows-gnu
+  cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
+  cargo test --workspace: memdiver-call 17 + 43 unit, 22 integration, 2 doc;
+  memdiver-inject 33 unit (host); memdiver-inject-sys 6 unit (host)
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+  WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target x86_64-pc-windows-gnu:
+    16 + 39 unit, 20 integration, memdiver-inject 42 unit, sys 10 unit, 2 doc
+  WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all
+    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target i686-pc-windows-gnu:
+    16 + 39 unit, 21 integration, memdiver-inject 42 unit, sys 10 unit, 2 doc
+  cargo package --list -p memdiver-inject --allow-dirty (14 files)
+  cargo package --list -p memdiver-inject-sys --allow-dirty (9 files)
+  cargo package --list -p memdiver-call (12 files)
+  cargo package --list -p memdiver-call-sys (18 files)
+
+Not run
+  The opt-in native-Linux-to-Wine-x86 suite (wine32-tests feature; unchanged
+  this task) and a dedicated MSRV toolchain run (CI covers 1.85).
+  Live injection end-to-end: deferred to I4 (fixture processes, both
+  architectures, both execution methods where DL-004 allows).
+
+Deviations carried (reasoned in parity section 9 / GAPS / DL)
+  GAPS-005 WriteCopy -> Protection::WRITE (memdiver cannot express
+  PAGE_WRITECOPY; map fails closed with manual_section_protect).
+  GAPS-006 worked around via the sys VirtualQueryEx primitive (exact filter);
+  x64 scan ceiling widened additively (parity section 9 item 3).
+  DL-007 x64 verified-lookup module bases; additive image/target bitness
+  rejection; dependency loads verified by module lookup on x64 (bare names
+  for dependencies only).
+  DL-008 TrustedDll trust marker (declaration, not validation); native
+  lossless paths with path_invalid for embedded NULs; wide-form identity
+  with strict identity at execution boundaries; machine match with
+  positively identified main executable; remote entry establishment on
+  every path; hijack target-match, thread-ownership and query-rights
+  guards; bounded stub path write; terminal non-gap scan failures;
+  BothCauses for composite failures (parity section 9 item 9).
+  OS-code message shape for memdiver-sourced failures (design section 5):
+  codes preserved, OS code in the source chain; read-back failures keep the
+  source's mismatch message with the I/O cause in the chain; local-loader
+  and module-verification failures keep the preserved message with the
+  Win32 code beside it and the typed cause in the chain.
+  Two fail-closed strengthenings of the source's hijack cleanup with
+  composite messages keeping both OS codes (parity section 9 items 7-8).
+  Intra-dependency failure ordering nuance (parity section 9 item 6).

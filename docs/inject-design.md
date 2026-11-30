@@ -245,6 +245,14 @@ Cleanup discipline: RAII guards free every allocation on every path unless the
 remote thread may still be executing it; those keeps are part of the error, not
 silent leaks (source behaviour, parity section 7).
 
+### 5.1 Dependency note (recorded for the inj-i3 review)
+
+`windows-sys` in `memdiver-inject-sys` is the workspace's established Win32
+binding dependency (`memdiver-call-sys` precedent): a bindings crate for the
+thread-control, local-loader, file-identity and `VirtualQueryEx` calls, not a
+memory, process or module wrapper. All remote memory work goes through
+`memdiver`; the allowlist for that work stays `memdiver` + `memdiver-image`.
+
 ## 6. Wine specifics
 
 * Today the injection runs as an **i686 Windows exe inside the target's Wine

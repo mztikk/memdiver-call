@@ -81,7 +81,7 @@ pub struct ImageInfo {
 }
 
 impl ImageInfo {
-    fn parse(file: &[u8]) -> Result<Self, MappingError> {
+    pub(crate) fn parse(file: &[u8]) -> Result<Self, MappingError> {
         let pe = PeImage::parse(file).map_err(|error| MappingError::new(error.to_string()))?;
         let data_directories = (0..16)
             .map(|index| {
@@ -376,6 +376,30 @@ impl MappedImage {
         Ok(())
     }
 
+    /// Writes a resolved import address into an IAT slot (the source's
+    /// `write_u32(&mut image.bytes, iat, address)`; PE32+ slots are 8 bytes,
+    /// DL-006).
+    #[cfg(windows)]
+    pub(crate) fn write_iat_slot(
+        &mut self,
+        iat_offset: u32,
+        value: u64,
+    ) -> Result<(), MappingError> {
+        let at =
+            usize::try_from(iat_offset).map_err(|_| MappingError::new("IAT offset overflow"))?;
+        if self.pe.is_64_bit() {
+            write_u64(&mut self.bytes, at, value)
+        } else {
+            write_u32(
+                &mut self.bytes,
+                at,
+                u32::try_from(value).map_err(|_| {
+                    MappingError::new("relocated address exceeds the 32-bit image range")
+                })?,
+            )
+        }
+    }
+
     /// Extracts TLS information (the source's `tls()`), using the 24-byte
     /// PE32 or 40-byte PE32+ directory form per machine.
     pub fn tls(&self) -> Result<Option<TlsInfo>, MappingError> {
@@ -437,30 +461,86 @@ impl MappedImage {
 /// in the target and verifying procedures) is mechanism work for the
 /// orchestration layer.
 pub fn import_plan(image: &MappedImage) -> Result<Vec<ImportPlan>, MappingError> {
-    let directory = image
-        .pe
-        .directory(DIRECTORY_IMPORT)
-        .ok_or_else(|| MappingError::new("the runtime has no import directory"))?;
-    let mut descriptor =
-        usize::try_from(directory.rva).map_err(|_| MappingError::new("import RVA overflow"))?;
-    let end = descriptor
-        .checked_add(directory.size as usize)
-        .ok_or_else(|| MappingError::new("import directory overflow"))?;
-    if end > image.bytes.len() {
-        return Err(MappingError::new("import directory is outside the image"));
-    }
+    let mut table = ImportTable::new(image)?;
     let mut plans = Vec::new();
-    loop {
-        if descriptor + 20 > end {
+    while let Some(descriptor) = table.next_descriptor(image)? {
+        plans.push(descriptor.plan(image)?);
+    }
+    Ok(plans)
+}
+
+/// One import descriptor, read but not yet walked. The source loads the
+/// dependency in the target and refreshes the module list BEFORE walking its
+/// thunk table; keeping the two steps apart preserves that failure order.
+pub(crate) struct ImportDescriptor {
+    /// The dependency's DLL name.
+    pub(crate) dll: String,
+    original: u32,
+    first: u32,
+}
+
+/// A cursor over the import descriptor table (the source's `resolve` walks
+/// one descriptor at a time, interleaving dependency loads with the walk;
+/// the orchestration layer needs that granularity to preserve the source's
+/// failure precedence).
+pub(crate) struct ImportTable {
+    descriptor: usize,
+    end: usize,
+}
+
+impl ImportTable {
+    /// Validates the import directory bounds (the source's entry checks).
+    pub(crate) fn new(image: &MappedImage) -> Result<Self, MappingError> {
+        let directory = image
+            .pe
+            .directory(DIRECTORY_IMPORT)
+            .ok_or_else(|| MappingError::new("the runtime has no import directory"))?;
+        let descriptor =
+            usize::try_from(directory.rva).map_err(|_| MappingError::new("import RVA overflow"))?;
+        let end = descriptor
+            .checked_add(directory.size as usize)
+            .ok_or_else(|| MappingError::new("import directory overflow"))?;
+        if end > image.bytes.len() {
+            return Err(MappingError::new("import directory is outside the image"));
+        }
+        Ok(Self { descriptor, end })
+    }
+
+    /// Reads the next descriptor (the source's per-descriptor entry checks
+    /// and name lookup); `Ok(None)` at the terminator. The thunk table is
+    /// walked separately by [`ImportDescriptor::plan`].
+    pub(crate) fn next_descriptor(
+        &mut self,
+        image: &MappedImage,
+    ) -> Result<Option<ImportDescriptor>, MappingError> {
+        let descriptor = self.descriptor;
+        if descriptor + 20 > self.end {
             return Err(MappingError::new("unterminated import descriptor table"));
         }
         let original = read_u32(&image.bytes, descriptor)?;
         let name = read_u32(&image.bytes, descriptor + 12)?;
         let first = read_u32(&image.bytes, descriptor + 16)?;
         if original == 0 && name == 0 && first == 0 {
-            return Ok(plans);
+            return Ok(None);
         }
         let dll = string_at(&image.bytes, name)?.to_owned();
+        self.descriptor += 20;
+        Ok(Some(ImportDescriptor {
+            dll,
+            original,
+            first,
+        }))
+    }
+}
+
+impl ImportDescriptor {
+    /// Plans this dependency's thunk table (the source's per-dependency
+    /// walk with every bounds check and limit preserved).
+    #[allow(clippy::similar_names)]
+    pub(crate) fn plan(&self, image: &MappedImage) -> Result<ImportPlan, MappingError> {
+        let dll = self.dll.clone();
+        let original = self.original;
+        let first = self.first;
         // PE32 thunks are u32 with the ordinal flag at bit 31 and 4-byte IAT
         // slots (the source's walk, preserved exactly). PE32+ thunks are u64
         // with the ordinal flag at bit 63 and 8-byte IAT slots (the recorded
@@ -520,8 +600,7 @@ pub fn import_plan(image: &MappedImage) -> Result<Vec<ImportPlan>, MappingError>
                 "unterminated import thunk for {dll}"
             )));
         }
-        plans.push(ImportPlan { dll, entries });
-        descriptor += 20;
+        Ok(ImportPlan { dll, entries })
     }
 }
 

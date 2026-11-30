@@ -75,3 +75,33 @@ I5 description). Impact: the I5 stretch path requires the caller (or a test
 fixture) to name an instruction address the target's main thread reaches
 regularly. Recorded now so the owner sees it before I5; no memdiver-call change
 is requested without the owner's decision.
+## GAPS-005 — memdiver: `Protection` cannot express `PAGE_WRITECOPY` (task `inj-i3-windows-mechanism`)
+
+Source behaviour (Grimoire `manual_map.rs` `section_protection`): the
+write-copy case maps to `PAGE_WRITECOPY` (write access to a copy-on-write
+page). `memdiver` 0.4's `Protection` is read/write/execute flags and its
+`protection_to_page` deliberately returns `None` for write-without-read, so
+`PAGE_WRITECOPY` is unrepresentable.
+
+Impact on memdiver-inject: `SectionProtection::WriteCopy` is preserved in the
+enum and the seven-case table is unchanged, but the writer passes
+`Protection::WRITE` alone; memdiver rejects the protection change and the
+manual map fails closed with the preserved `manual_section_protect` code.
+Sections with `IMAGE_SCN_MEM_WRITE` without `IMAGE_SCN_MEM_READ` are rare in
+practice. Proposal for the owner: a `Protection` flag for write-copy pages
+would restore exact parity.
+
+## GAPS-006 — memdiver: `Region` has no allocation base (task `inj-i3-windows-mechanism`)
+
+Source behaviour (Grimoire `manual_map.rs` `mapping_exists`): candidate
+regions require `State == MEM_COMMIT && Type == MEM_PRIVATE &&
+AllocationBase == BaseAddress` — the last clause restricts candidates to the
+first region of each allocation. `memdiver` 0.4's `Region` exposes base,
+size, protection, kind and path, but no allocation base.
+
+Impact on memdiver-inject: worked around with a narrow `VirtualQueryEx`
+primitive in `memdiver-inject-sys` (`virtual_query` exposes `AllocationBase`
+alongside base/size/state/type), so `mapping_exists` reproduces the source's
+exact candidate filter and scan behaviour. The workaround is confined to the
+FFI layer and used only where memdiver has no equivalent. Proposal for the
+owner: `Region::allocation_base` would let the workaround go away.

@@ -37,6 +37,8 @@ pub enum InjectError {
         code: &'static str,
         /// Preserved rejection message.
         reason: String,
+        /// Optional underlying cause kept alongside the preserved message.
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
     },
     /// The platform or target cannot perform the requested operation (for
     /// example `Execution::HijackThread` on an x64 target).
@@ -54,7 +56,7 @@ pub enum InjectError {
         /// Stable stage code.
         code: &'static str,
         /// The memdiver error, kept as the source chain with its OS code.
-        source: memdiver::Error,
+        source: Box<dyn std::error::Error + Send + Sync>,
     },
     /// A local operating-system call failed; `os_code` is the raw Win32/
     /// errno value.
@@ -82,12 +84,13 @@ pub enum InjectError {
 /// reported, never silently leaked, and never freed underneath a possibly
 /// running thread. When `argument_in_use` is `true` the call's remote
 /// argument allocation must not be freed by the caller either.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct ExecutionError {
     code: &'static str,
     message: String,
     argument_in_use: bool,
     allocations_kept: bool,
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
 impl ExecutionError {
@@ -104,6 +107,27 @@ impl ExecutionError {
             message: message.into(),
             argument_in_use,
             allocations_kept,
+            source: None,
+        }
+    }
+
+    /// Creates an execution error that keeps the mechanism failure in the
+    /// source chain (composite failures keep both causes, see
+    /// [`BothCauses`]).
+    #[must_use]
+    pub fn with_source(
+        code: &'static str,
+        message: impl Into<String>,
+        argument_in_use: bool,
+        allocations_kept: bool,
+        source: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            argument_in_use,
+            allocations_kept,
+            source: Some(source.into()),
         }
     }
 
@@ -141,9 +165,47 @@ impl fmt::Display for ExecutionError {
     }
 }
 
-impl std::error::Error for ExecutionError {}
+impl std::error::Error for ExecutionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source.as_ref().map(|source| source.as_ref() as _)
+    }
+}
 
 impl InjectError {
+    /// Wraps a failed `memdiver` operation with its stage code.
+    #[must_use]
+    pub fn memory(
+        code: &'static str,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::Memory {
+            code,
+            source: Box::new(source),
+        }
+    }
+
+    /// The failure's message text without its stage code, as the source's
+    /// report field carried it (`report.message`) — used when composing the
+    /// source's wrapping messages (`load dependency ...`, `refresh modules:`).
+    #[must_use]
+    pub fn message_text(&self) -> String {
+        match self {
+            Self::Io { source, .. } => format!("read DLL: {source}"),
+            Self::ImageTooLarge => "the DLL exceeds the manual-map input budget".to_owned(),
+            Self::Pe(error) => error.to_string(),
+            Self::Rejected { reason, .. } => reason.clone(),
+            Self::Unsupported { operation, reason } => {
+                format!("{operation} is unsupported: {reason}")
+            }
+            Self::Memory { source, .. } => source.to_string(),
+            Self::Platform { os_code, .. } => format!("Win32 error {os_code} ({os_code:#x})"),
+            Self::Entry => {
+                "the runtime's DLL_PROCESS_ATTACH initialization returned false".to_owned()
+            }
+            Self::Execution(error) => error.message().to_owned(),
+        }
+    }
+
     /// The stable report code of this failure (parity list section 5).
     #[must_use]
     pub fn code(&self) -> &'static str {
@@ -167,6 +229,22 @@ impl InjectError {
         Self::Rejected {
             code,
             reason: reason.into(),
+            source: None,
+        }
+    }
+
+    /// A preserved rejection message with an underlying cause kept in the
+    /// source chain (composite failures keep both).
+    #[must_use]
+    pub fn rejected_with_source(
+        code: &'static str,
+        reason: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::Rejected {
+            code,
+            reason: reason.into(),
+            source: Some(Box::new(source)),
         }
     }
 }
@@ -174,8 +252,8 @@ impl InjectError {
 impl fmt::Display for InjectError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io { path, source } => {
-                write!(formatter, "read DLL {}: {source}", path.display())
+            Self::Io { source, .. } => {
+                write!(formatter, "read DLL: {source}")
             }
             Self::ImageTooLarge => {
                 formatter.write_str("the DLL exceeds the manual-map input budget")
@@ -201,10 +279,47 @@ impl std::error::Error for InjectError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Pe(error) => Some(error),
-            Self::Memory { source, .. } => Some(source),
+            Self::Memory { source, .. } => Some(source.as_ref()),
+            Self::Rejected {
+                source: Some(source),
+                ..
+            } => Some(source.as_ref()),
             Self::Execution(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+/// Two causes of one failure (composite failures keep both).
+#[derive(Debug)]
+pub struct BothCauses {
+    first: Box<dyn std::error::Error + Send + Sync>,
+    second: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl BothCauses {
+    /// Pairs both causes of a composite failure.
+    #[must_use]
+    pub fn new(
+        first: impl std::error::Error + Send + Sync + 'static,
+        second: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            first: Box::new(first),
+            second: Box::new(second),
+        }
+    }
+}
+
+impl fmt::Display for BothCauses {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}; additionally: {}", self.first, self.second)
+    }
+}
+
+impl std::error::Error for BothCauses {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.first.as_ref() as _)
     }
 }
 
@@ -228,13 +343,13 @@ mod tests {
             "manual_pe"
         );
         assert_eq!(
-            InjectError::Memory {
-                code: "manual_image_alloc",
-                source: memdiver::Error::Unsupported {
+            InjectError::memory(
+                "manual_image_alloc",
+                memdiver::Error::Unsupported {
                     operation: "test",
                     reason: "test",
                 },
-            }
+            )
             .code(),
             "manual_image_alloc"
         );

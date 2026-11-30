@@ -1,0 +1,4583 @@
+# review snapshot: inj-i3-windows-mechanism
+# base commit: 0b9b82e1608d5f0d39e934460d0a37d4d99f12ab
+# branch: main
+
+## changed files (status)
+M	Cargo.lock
+M	STATUS.md
+M	docs/extraction/DECISION_LOG.md
+M	docs/extraction/LIBRARY_GAPS.md
+M	docs/inject-design.md
+M	memdiver-inject-sys/Cargo.toml
+A	memdiver-inject-sys/src/error.rs
+M	memdiver-inject-sys/src/lib.rs
+A	memdiver-inject-sys/src/trampoline.rs
+A	memdiver-inject-sys/src/windows.rs
+M	memdiver-inject/Cargo.toml
+M	memdiver-inject/src/error.rs
+A	memdiver-inject/src/flow.rs
+A	memdiver-inject/src/imports.rs
+A	memdiver-inject/src/inject.rs
+M	memdiver-inject/src/lib.rs
+M	memdiver-inject/src/mapping.rs
+A	memdiver-inject/src/options.rs
+M	reports/inj-i1-design/parity.md
+A	reports/inj-i3-windows-mechanism/verification.txt
+
+## binaries and lockfiles (sha256 of the staged blob)
+be2c11594202ccf6f1ebabd2e20c4c13738d55bd86587fb9bba2e8f826bd0628  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
++ "memdiver-inject-sys",
++dependencies = [
++ "memdiver",
++ "windows-sys",
++]
++[target.'cfg(windows)'.dependencies]
++memdiver.workspace = true
++windows-sys = { workspace = true, features = [
++    "Win32_Foundation",
++    "Win32_Storage_FileSystem",
++    "Win32_System_Diagnostics_Debug",
++    "Win32_System_Diagnostics_ToolHelp",
++    "Win32_System_LibraryLoader",
++    "Win32_System_Memory",
++    "Win32_System_Threading",
++] }
++memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.4.0" }
+
+## unsafe delta (added/removed lines mentioning unsafe)
++(`unsafe fn` cannot express this under `forbid(unsafe_code)`). The
++unsafe impl Send for InjectorHandle {}
++unsafe impl Sync for InjectorHandle {}
++        let handle = unsafe {
++            Err(SysError::os("open_process", unsafe { GetLastError() }))
++        let start_fn: unsafe extern "system" fn(*mut c_void) -> u32 = unsafe {
++        let thread = unsafe {
++                SysError::os("remote_thread", unsafe { GetLastError() }),
++        let wait = unsafe {
++                Some(unsafe { GetLastError() })
++        let ok = unsafe {
++                SysError::os("remote_exit_code", unsafe { GetLastError() }),
++        let ok = unsafe {
++            Err(SysError::os("cache_flush", unsafe { GetLastError() }))
++        unsafe {
++        unsafe {
++    let module = unsafe {
++        let os_code = unsafe { GetLastError() };
++    let procedure = unsafe {
++            let os_code = unsafe { GetLastError() };
++    let procedure = unsafe {
++            let os_code = unsafe { GetLastError() };
++    let found = unsafe {
++        let os_code = unsafe { GetLastError() };
++    let written = unsafe {
++        let os_code = unsafe { GetLastError() };
++    let kernel32 = unsafe {
++        return Err(SysError::os("kernel32_module", unsafe { GetLastError() }));
++    let procedure = unsafe {
++        None => Err(SysError::os("load_library_address", unsafe {
++    let handle = unsafe {
++        return Err(SysError::os("file_identity_open", unsafe {
++    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe {
++    let ok = unsafe {
++        return Err(SysError::os("file_identity", unsafe { GetLastError() }));
++    let mut information: MEMORY_BASIC_INFORMATION = unsafe {
++    let queried = unsafe {
++        let os_code = unsafe { GetLastError() };
++        let snapshot = unsafe {
++                SysError::os("thread_snapshot", unsafe { GetLastError() }),
++        let mut entry: THREADENTRY32 = unsafe {
++        let mut available = unsafe {
++                SysError::os("thread_snapshot", unsafe { GetLastError() }),
++            available = unsafe {
++        let thread = unsafe {
++                SysError::os("hijack_open_thread", unsafe { GetLastError() }),
++        let owner = unsafe {
++                SysError::os("hijack_thread_owner", unsafe { GetLastError() }),
++        let previous = unsafe {
++                SysError::os("hijack_suspend", unsafe { GetLastError() }),
++        let mut context: CONTEXT = unsafe {
++        if unsafe {
++                SysError::os("hijack_get_context", unsafe { GetLastError() }),
++        if unsafe {
++                SysError::os("hijack_set_context", unsafe { GetLastError() }),
++        if unsafe {
++            let resume_error = unsafe { GetLastError() };
++            let restored = unsafe {
++            let restore_error = unsafe { GetLastError() };
++            let state = unsafe {
++                let error = unsafe { GetLastError() };
++            if unsafe {
++                return Err(SysError::os("hijack_confirm_suspend", unsafe {
++            let mut context: CONTEXT = unsafe {
++            let read = unsafe {
++                Some(unsafe { GetLastError() })
++            let resumed = unsafe {
++                let resume_error = unsafe { GetLastError() };
++                unsafe {
++/// native code in the caller's address space. `unsafe fn` cannot express
++   declaration (`unsafe fn` is impossible under `forbid(unsafe_code)`). The
++  FFI/unsafe in the -sys crate with per-block SAFETY comments whose
+
+### BEGIN DIFF
+diff --git a/Cargo.lock b/Cargo.lock
+index 938321a..654047a 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -109,11 +109,16 @@ version = "0.4.0"
+ dependencies = [
+  "memdiver",
+  "memdiver-image",
++ "memdiver-inject-sys",
+ ]
+ 
+ [[package]]
+ name = "memdiver-inject-sys"
+ version = "0.4.0"
++dependencies = [
++ "memdiver",
++ "windows-sys",
++]
+ 
+ [[package]]
+ name = "memdiver-local"
+diff --git a/STATUS.md b/STATUS.md
+index 1968b39..d708a5c 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,20 +1,27 @@
+ # Extraction status
+ 
+-- Previous pushed commit: `8245f54` (`inject: design memdiver-inject and the
+-  Grimoire parity list`).
+-- Previous review task: `inj-i1-design` (APPROVED, fourth snapshot; all
+-  findings from four review rounds fixed).
+-- Current phase: I2 (`inj-i2-mapping-core`) — the pure mapping core in the
+-  safe crate with the ported manual_map tests and the PE32+ decision.
++- Previous pushed commit: `0b9b82e` (`inject: add the pure manual-map core
++  with ported tests`).
++- Previous review task: `inj-i2-mapping-core` (APPROVED, fourth snapshot; all
++  MAJOR findings fixed across four review rounds, remaining MINORs waived in
++  the review record).
++- Current phase: I3 (`inj-i3-windows-mechanism`) — the Windows mechanism:
++  LoadLibrary and ManualMap injection with RemoteThread and i686 HijackThread
++  execution, the import resolver, and the Grimoire stage-code parity.
+ - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
+-  I1 (`inj-i1-design`).
++  I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`).
++- Next phase: I4 (`inj-i4-tests`) — end-to-end Wine tests on i686 and x86_64
++  against fixture processes started by the tests.
+ - Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
+   fixtures; every commit requires a blocking extraction review
+   (`extraction-review-gate`); nothing is published — the owner publishes in the
+   order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
+   (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only against
+   fixture processes started by the tests. DL-003: the wine32 suite is run with
+-  `MEMDIVER_CALL_WINE32_FIXTURE` until its harness lookup is fixed. Library
+-  gaps: `docs/extraction/LIBRARY_GAPS.md` (GAPS-001 instruction-cache flush,
+-  GAPS-002 wine32 safe-point selection, GAPS-003 preferred-base allocation,
+-  GAPS-004 file identity).
++  `MEMDIVER_CALL_WINE32_FIXTURE` until its harness lookup is fixed. DL-004:
++  HijackThread is i686-only. DL-007: x64 module bases come from the verified
++  module lookup; manual map rejects image/target bitness mismatches.
++  Library gaps: `docs/extraction/LIBRARY_GAPS.md` (GAPS-001 instruction-cache
++  flush, GAPS-002 wine32 safe-point selection, GAPS-003 preferred-base
++  allocation, GAPS-004 file identity, GAPS-005 PAGE_WRITECOPY protection,
++  GAPS-006 region allocation base).
+diff --git a/docs/extraction/DECISION_LOG.md b/docs/extraction/DECISION_LOG.md
+index 78eb825..514e4ad 100644
+--- a/docs/extraction/DECISION_LOG.md
++++ b/docs/extraction/DECISION_LOG.md
+@@ -106,3 +106,51 @@ slots of the matching width. Bitness is taken from the optional-header magic
+ rejected (memdiver-image rejects them at parse; the mapping check is defence
+ in depth) with the preserved machine rejection. Both are additive: no
+ rejection or message of the PE32 path changed.
++## DL-007 — x64 load verification, dependency-load checks and bitness coherence (task `inj-i3-windows-mechanism`)
++
++The x64 `LoadLibraryW` result is a DWORD-truncated HMODULE (design section 3),
++so on x64 the module base is derived from the verified module lookup and the
++zero-DWORD failure semantics of the source are kept as the fallback matrix
++(successful lookup wins; lookup failure with zero exit fails with the
++preserved `load_library_failed` message; lookup failure with nonzero exit
++fails with an extended message). On PE32 the source's exact semantics stand
++(exit code is the complete HMODULE). The same verified lookup is applied to
++dependency loads inside import resolution (bare dependency names match by
++file name), so a truncated exit code can never falsely fail a dependency.
++Additive rejection: manual map refuses images whose bitness does not match
++the target process (`Unsupported`) before touching the target — the source
++had no x64 world; executing the entry stub would corrupt a mismatched
++target. No source rejection or message is weakened.
++## DL-008 — trust boundary, architecture matching and target matching (task `inj-i3-windows-mechanism`, review round 2)
++
++Three enforceable boundaries the Grimoire CLI assumed but a library cannot:
++(1) manual-map import resolution loads every dependency into the injector
++process with `LoadLibraryW`, executing each dependency's `DllMain` in the
++caller's address space; `Injector::inject` therefore takes a `TrustedDll`
++declaration — the caller's explicit trust statement for both processes
++(`unsafe fn` cannot express this under `forbid(unsafe_code)`). The
++declaration is not validation: dependency names come from the input PE and
++resolve through the standard loader search order, so the API documents that
++the caller must control that resolution context, and the declared path is
++passed to the loader losslessly (native wide form) with embedded NULs
++rejected (`path_invalid`). (2) The
++injector's build width must match the target process: the `LoadLibraryW`
++address is resolved in the injector and the entry stubs are build-specific
++machine code; mismatches are rejected as `Unsupported` before touching the
++target. (3) The sys hijack entry verifies that its process handle, memory
++handle and thread pid name the same target (`hijack_target_mismatch`), and
++that the opened thread still belongs to the target after `OpenThread`
++(thread-id recycling). Supporting invariants, all fail-closed: the machine
++architecture (not just pointer width) must match between injector and
++target, with the main executable positively identified by name and its PE
++header bounds-checked; every remote-thread start address must be
++established as valid in the target (same module file and base) on every
++path that runs it; the thread-owner query carries its own access right and
++distinguishes a failed query from a mismatch; the DLL path travels as the
++lossless native wide form with embedded NULs rejected before any precheck;
++the entry-stub path write is bounded before it is issued; path identity is
++decided on native wide forms plus handle identity (strict identity at
++execution boundaries), with the import cache rechecked against refreshed
++module snapshots; the x64 scan treats non-gap query failures as terminal;
++and composite failures keep both causes. All are additive rejections; no
++source rejection weakens.
+diff --git a/docs/extraction/LIBRARY_GAPS.md b/docs/extraction/LIBRARY_GAPS.md
+index b776cf4..9e10b1c 100644
+--- a/docs/extraction/LIBRARY_GAPS.md
++++ b/docs/extraction/LIBRARY_GAPS.md
+@@ -75,3 +75,33 @@ I5 description). Impact: the I5 stretch path requires the caller (or a test
+ fixture) to name an instruction address the target's main thread reaches
+ regularly. Recorded now so the owner sees it before I5; no memdiver-call change
+ is requested without the owner's decision.
++## GAPS-005 — memdiver: `Protection` cannot express `PAGE_WRITECOPY` (task `inj-i3-windows-mechanism`)
++
++Source behaviour (Grimoire `manual_map.rs` `section_protection`): the
++write-copy case maps to `PAGE_WRITECOPY` (write access to a copy-on-write
++page). `memdiver` 0.4's `Protection` is read/write/execute flags and its
++`protection_to_page` deliberately returns `None` for write-without-read, so
++`PAGE_WRITECOPY` is unrepresentable.
++
++Impact on memdiver-inject: `SectionProtection::WriteCopy` is preserved in the
++enum and the seven-case table is unchanged, but the writer passes
++`Protection::WRITE` alone; memdiver rejects the protection change and the
++manual map fails closed with the preserved `manual_section_protect` code.
++Sections with `IMAGE_SCN_MEM_WRITE` without `IMAGE_SCN_MEM_READ` are rare in
++practice. Proposal for the owner: a `Protection` flag for write-copy pages
++would restore exact parity.
++
++## GAPS-006 — memdiver: `Region` has no allocation base (task `inj-i3-windows-mechanism`)
++
++Source behaviour (Grimoire `manual_map.rs` `mapping_exists`): candidate
++regions require `State == MEM_COMMIT && Type == MEM_PRIVATE &&
++AllocationBase == BaseAddress` — the last clause restricts candidates to the
++first region of each allocation. `memdiver` 0.4's `Region` exposes base,
++size, protection, kind and path, but no allocation base.
++
++Impact on memdiver-inject: worked around with a narrow `VirtualQueryEx`
++primitive in `memdiver-inject-sys` (`virtual_query` exposes `AllocationBase`
++alongside base/size/state/type), so `mapping_exists` reproduces the source's
++exact candidate filter and scan behaviour. The workaround is confined to the
++FFI layer and used only where memdiver has no equivalent. Proposal for the
++owner: `Region::allocation_base` would let the workaround go away.
+\ No newline at end of file
+diff --git a/docs/inject-design.md b/docs/inject-design.md
+index 918384e..0f733fe 100644
+--- a/docs/inject-design.md
++++ b/docs/inject-design.md
+@@ -245,6 +245,14 @@ Cleanup discipline: RAII guards free every allocation on every path unless the
+ remote thread may still be executing it; those keeps are part of the error, not
+ silent leaks (source behaviour, parity section 7).
+ 
++### 5.1 Dependency note (recorded for the inj-i3 review)
++
++`windows-sys` in `memdiver-inject-sys` is the workspace's established Win32
++binding dependency (`memdiver-call-sys` precedent): a bindings crate for the
++thread-control, local-loader, file-identity and `VirtualQueryEx` calls, not a
++memory, process or module wrapper. All remote memory work goes through
++`memdiver`; the allowlist for that work stays `memdiver` + `memdiver-image`.
++
+ ## 6. Wine specifics
+ 
+ * Today the injection runs as an **i686 Windows exe inside the target's Wine
+@@ -338,4 +346,4 @@ such.
+ | I3 | memdiver-inject-sys (remote thread, hijack, local loader, file identity, flush) + safe orchestration (LoadLibrary, ManualMap remote half, import resolver, guards, `mapping_exists`) + ported execution tests |
+ | I4 | memdiver-inject-tests: i686 + x86_64 fixture DLLs (marker export, DllMain/TLS work), fixture host process, end-to-end under Wine: LoadLibrary and ManualMap with imports and relocations plus failure injection (remote allocation fails, import missing, protection change fails) proving no unreported remote leaks, double-injection `mapping_exists`. Execution matrix per DL-004: both execution methods on i686; on x86_64 `RemoteThread` plus the documented `HijackThread` rejection |
+ | I5 | (stretch, go above) native Linux -> Wine injection path |
+-| I6 | README matrix, rustdoc, CHANGELOG, `cargo package --list`, list of what Grimoire's migration will call |
++| I6 | README matrix, rustdoc, CHANGELOG, `cargo package --list`, list of what Grimoire's migration will call |
+\ No newline at end of file
+diff --git a/memdiver-inject-sys/Cargo.toml b/memdiver-inject-sys/Cargo.toml
+index 2b63d3a..4a6db38 100644
+--- a/memdiver-inject-sys/Cargo.toml
++++ b/memdiver-inject-sys/Cargo.toml
+@@ -15,5 +15,17 @@ documentation = "https://docs.rs/memdiver-inject-sys"
+ name = "memdiver_inject_sys"
+ path = "src/lib.rs"
+ 
++[target.'cfg(windows)'.dependencies]
++memdiver.workspace = true
++windows-sys = { workspace = true, features = [
++    "Win32_Foundation",
++    "Win32_Storage_FileSystem",
++    "Win32_System_Diagnostics_Debug",
++    "Win32_System_Diagnostics_ToolHelp",
++    "Win32_System_LibraryLoader",
++    "Win32_System_Memory",
++    "Win32_System_Threading",
++] }
++
+ [lints]
+ workspace = true
+diff --git a/memdiver-inject-sys/src/error.rs b/memdiver-inject-sys/src/error.rs
+new file mode 100644
+index 0000000..5038be8
+--- /dev/null
++++ b/memdiver-inject-sys/src/error.rs
+@@ -0,0 +1,192 @@
++//! Shared types of the injection mechanism (every host).
++//!
++//! Errors keep the source's stable report codes, its message wording and raw
++//! OS error codes; see `reports/inj-i1-design/parity.md` sections 3 and 5.
++
++use std::fmt;
++
++/// A mechanism failure with the source's stable report code, its preserved
++/// message, the raw operating-system error code when one applies, and the
++/// underlying cause when the failure wraps another error (composite failures
++/// keep both causes).
++#[derive(Debug)]
++pub struct SysError {
++    /// Stable report code (for example `remote_thread`, `hijack_alloc`).
++    pub code: &'static str,
++    /// Raw Win32/errno value (0 when the failure had no OS code).
++    pub os_code: u32,
++    /// The preserved message (the source's wording).
++    message: String,
++    /// The underlying cause, when the failure wraps another error.
++    source: Option<Box<dyn std::error::Error + Send + Sync>>,
++}
++
++impl SysError {
++    /// A failure with only a stable code and message.
++    #[must_use]
++    pub fn msg(code: &'static str, message: impl Into<String>) -> Self {
++        Self {
++            code,
++            os_code: 0,
++            message: message.into(),
++            source: None,
++        }
++    }
++
++    /// A pure Win32 failure (the source's `win32_error`: `Win32 error N
++    /// (0xN)`).
++    #[must_use]
++    pub fn os(code: &'static str, os_code: u32) -> Self {
++        Self {
++            code,
++            os_code,
++            message: format!("Win32 error {os_code} ({os_code:#x})"),
++            source: None,
++        }
++    }
++
++    /// A Win32 failure with a custom preserved message.
++    #[must_use]
++    pub fn os_msg(code: &'static str, os_code: u32, message: impl Into<String>) -> Self {
++        Self {
++            code,
++            os_code,
++            message: message.into(),
++            source: None,
++        }
++    }
++
++    /// A failure whose message carries another error's context, keeping the
++    /// cause in the source chain.
++    #[must_use]
++    pub fn with_source(
++        code: &'static str,
++        message: impl Into<String>,
++        source: impl std::error::Error + Send + Sync + 'static,
++    ) -> Self {
++        Self {
++            code,
++            os_code: 0,
++            message: message.into(),
++            source: Some(Box::new(source)),
++        }
++    }
++
++    /// Re-labels the failure with a different stable code, keeping the OS
++    /// code, message and cause (the source renamed codes per call site).
++    #[must_use]
++    pub fn recode(self, code: &'static str) -> Self {
++        Self { code, ..self }
++    }
++
++    /// The preserved message.
++    #[must_use]
++    pub fn message(&self) -> &str {
++        &self.message
++    }
++}
++
++impl fmt::Display for SysError {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter.write_str(&self.message)
++    }
++}
++
++impl std::error::Error for SysError {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        self.source.as_ref().map(|source| source.as_ref() as _)
++    }
++}
++
++/// A failed remote call that may still be executing in the target.
++///
++/// `argument_in_use` is the source's `CallFailure::argument_in_use`: the
++/// call's remote argument allocation may still be referenced by a running
++/// thread and must not be freed.
++#[derive(Debug)]
++pub struct CallFailure {
++    /// What failed (code and message preserved from the source).
++    pub error: SysError,
++    /// Whether the remote argument allocation may still be in use.
++    pub argument_in_use: bool,
++}
++
++impl CallFailure {
++    /// Creates a call failure.
++    #[must_use]
++    pub const fn new(error: SysError, argument_in_use: bool) -> Self {
++        Self {
++            error,
++            argument_in_use,
++        }
++    }
++}
++
++impl fmt::Display for CallFailure {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        self.error.fmt(formatter)
++    }
++}
++
++impl std::error::Error for CallFailure {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        self.error.source()
++    }
++}
++
++/// An opaque handle to a module loaded in the injector's own process (the
++/// source's local-load import pipeline).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct LocalModule(pub(crate) usize);
++
++impl LocalModule {
++    /// The raw module handle value.
++    #[must_use]
++    pub const fn raw(self) -> usize {
++        self.0
++    }
++}
++
++/// File identity from `GetFileInformationByHandle` (the source's
++/// `file_identity` tuple).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FileIdentity {
++    /// Volume serial number.
++    pub volume: u32,
++    /// File index (high/low joined).
++    pub index: u64,
++    /// File size.
++    pub size: u64,
++    /// Last write time (Win32 `FILETIME`).
++    pub last_write: u64,
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn errors_keep_the_code_the_message_and_the_raw_os_value() {
++        let error = SysError::os("remote_thread", 5);
++        assert_eq!(error.code, "remote_thread");
++        assert_eq!(error.os_code, 5);
++        assert_eq!(error.to_string(), "Win32 error 5 (0x5)");
++        let rich = SysError::msg("hijack_no_thread", "the target has no hijackable thread");
++        assert_eq!(rich.os_code, 0);
++        assert_eq!(rich.to_string(), "the target has no hijackable thread");
++        let failure = CallFailure::new(SysError::msg("x", "y"), true);
++        assert!(failure.argument_in_use);
++        assert_eq!(failure.to_string(), "y");
++    }
++
++    #[test]
++    fn composite_failures_keep_both_causes() {
++        let cause = std::io::Error::other("inner");
++        let error = SysError::with_source("hijack_alloc", "remote allocation failed", cause);
++        assert!(std::error::Error::source(&error).is_some());
++        assert_eq!(error.to_string(), "remote allocation failed");
++        let recoded = error.recode("manual_image_alloc");
++        assert_eq!(recoded.code, "manual_image_alloc");
++        assert!(std::error::Error::source(&recoded).is_some());
++    }
++}
+diff --git a/memdiver-inject-sys/src/lib.rs b/memdiver-inject-sys/src/lib.rs
+index f3574bf..657f583 100644
+--- a/memdiver-inject-sys/src/lib.rs
++++ b/memdiver-inject-sys/src/lib.rs
+@@ -2,14 +2,31 @@
+ //!
+ //! This crate owns the thread-control mechanics injection needs beyond a plain
+ //! remote call: remote-thread execution (`CreateRemoteThread`) and i686 thread
+-//! hijacking with a generated trampoline. It deliberately contains no
++//! hijacking with a generated trampoline, plus the local-loader helpers and
++//! file-identity calls of the import pipeline. It deliberately contains no
+ //! injection policy; `memdiver-inject` validates and orchestrates, this crate
+-//! performs the platform calls.
++//! performs the platform calls. Every remote memory operation goes through
++//! `memdiver::Process`; there are no private `VirtualAllocEx`/
++//! `WriteProcessMemory` wrappers where memdiver has them.
+ //!
+ //! Every `unsafe` block carries a `// SAFETY:` comment naming the invariant it
+-//! relies on. Errors keep the raw OS error code and operation context.
++//! relies on. Errors keep the source's stable codes, messages and raw OS
++//! error codes.
+ //!
+-//! # Status
+-//!
+-//! Under construction (extraction work package 3, task `inj-i3-windows-mechanism`
+-//! and later). The public API is not stable yet.
++//! The Windows mechanism (`InjectorHandle`) is available only when compiled
++//! for Windows; the byte builders and path helpers are host-testable
++//! everywhere.
++
++mod error;
++mod trampoline;
++#[cfg(windows)]
++mod windows;
++
++pub use error::{CallFailure, FileIdentity, LocalModule, SysError};
++pub use trampoline::{build_hijack_trampoline, normalize_path, normalize_wide, wide};
++#[cfg(windows)]
++pub use windows::{
++    InjectorHandle, KeepableAllocation, VirtualRegion, file_identity, get_proc_address_name,
++    get_proc_address_ordinal, load_library_local, load_library_w_address, module_file_name,
++    module_from_address, virtual_query,
++};
+diff --git a/memdiver-inject-sys/src/trampoline.rs b/memdiver-inject-sys/src/trampoline.rs
+new file mode 100644
+index 0000000..d9aa41a
+--- /dev/null
++++ b/memdiver-inject-sys/src/trampoline.rs
+@@ -0,0 +1,122 @@
++//! Pure byte helpers of the injection mechanism (every host).
++//!
++//! `build_hijack_trampoline` is a byte-for-byte port of the Grimoire
++//! injector's builder; `wide`/`normalize_path` are the pure helpers from its
++//! `win.rs`. All are host-testable.
++
++use crate::error::SysError;
++
++/// Builds the i686 hijack trampoline (the source's
++/// `build_hijack_trampoline`, verbatim): it saves the full register state,
++/// calls `start(argument)` as stdcall, restores through the original `EIP`
++/// pushed as the return address, marks the context complete and returns.
++///
++/// # Errors
++///
++/// Returns `hijack_context_overflow` when the complete-status address
++/// (`context + 12`) overflows: the builder is public and must not panic on
++/// foreign values (the source used it only with an allocated context).
++pub fn build_hijack_trampoline(original_eip: u32, context: u32) -> Result<Vec<u8>, SysError> {
++    let complete_address = context.checked_add(12).ok_or_else(|| {
++        SysError::msg(
++            "hijack_context_overflow",
++            "the hijack context address overflowed",
++        )
++    })?;
++    let mut code = vec![0x68];
++    code.extend(original_eip.to_le_bytes());
++    code.extend([0x60, 0x9c, 0xbb]);
++    code.extend(context.to_le_bytes());
++    code.extend([
++        0x8b, 0x03, // mov eax, [ebx] (function)
++        0xff, 0x73, 0x04, // push [ebx + 4] (argument)
++        0xff, 0xd0, // call eax (stdcall removes its argument)
++        0x89, 0x43, 0x08, // mov [ebx + 8], eax (result)
++        0x9d, // popfd
++        0x61, // popad
++        0xc7, 0x05, // mov dword [context + 12], 1 (complete, registers restored)
++    ]);
++    code.extend(complete_address.to_le_bytes());
++    code.extend([1, 0, 0, 0, 0xc3]);
++    Ok(code)
++}
++
++/// Encodes `text` as a NUL-terminated UTF-16 string (the source's `wide`).
++#[must_use]
++pub fn wide(text: &str) -> Vec<u16> {
++    text.encode_utf16().chain(std::iter::once(0)).collect()
++}
++
++/// Normalises a path for comparison (the source's `normalize_path`):
++/// backslashes, `\\?\` stripped, lowercased.
++#[must_use]
++pub fn normalize_path(path: &str) -> String {
++    let path = path.replace('/', "\\");
++    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
++    path.to_lowercase()
++}
++
++/// Normalises native wide path units for comparison with the source's rules
++/// (backslashes, `\\?\` stripped, ASCII-lowercased). Lossless: distinct
++/// native paths never collapse the way lossy strings can.
++#[must_use]
++pub fn normalize_wide(path: &[u16]) -> Vec<u16> {
++    let mut units: Vec<u16> = path
++        .iter()
++        .map(|unit| {
++            if *unit == b'/' as u16 {
++                b'\\' as u16
++            } else {
++                *unit
++            }
++        })
++        .collect();
++    let prefix: Vec<u16> = r"\\?\".encode_utf16().collect();
++    if units.starts_with(&prefix) {
++        units.drain(..prefix.len());
++    }
++    for unit in &mut units {
++        if (b'A' as u16..=b'Z' as u16).contains(unit) {
++            *unit += b'a' as u16 - b'A' as u16;
++        }
++    }
++    units
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn trampoline_context_overflow_is_rejected() {
++        let error = build_hijack_trampoline(0, u32::MAX - 8).expect_err("overflow");
++        assert_eq!(error.code, "hijack_context_overflow");
++    }
++
++    #[test]
++    fn trampoline_restores_through_original_eip_and_uses_stdcall() {
++        let code = build_hijack_trampoline(0x1234_5678, 0x8765_4321).expect("trampoline");
++        assert_eq!(&code[..5], &[0x68, 0x78, 0x56, 0x34, 0x12]);
++        assert_eq!(&code[5..7], &[0x60, 0x9c]);
++        assert_eq!(&code[7..11], &[0xbb, 0x21, 0x43, 0x65]);
++        assert!(code.ends_with(&[1, 0, 0, 0, 0xc3]));
++        assert!(
++            code.windows(4)
++                .any(|bytes| bytes == [0x9d, 0x61, 0xc7, 0x05])
++        );
++    }
++
++    #[test]
++    fn wide_is_nul_terminated_utf16() {
++        assert_eq!(wide("Ab"), vec![0x41, 0x62, 0]);
++    }
++
++    #[test]
++    fn normalize_path_mirrors_the_source_rules() {
++        assert_eq!(
++            normalize_path(r"Z:\Games\WoW/Wow.exe"),
++            r"z:\games\wow\wow.exe"
++        );
++        assert_eq!(normalize_path(r"\\?\C:\Games\Wow.exe"), r"c:\games\wow.exe");
++    }
++}
+diff --git a/memdiver-inject-sys/src/windows.rs b/memdiver-inject-sys/src/windows.rs
+new file mode 100644
+index 0000000..582db80
+--- /dev/null
++++ b/memdiver-inject-sys/src/windows.rs
+@@ -0,0 +1,1143 @@
++//! Windows injection mechanism: remote-thread execution, i686 thread
++//! hijacking, local-loader import helpers, file identity and instruction-cache
++//! flush.
++//!
++//! This module owns thread control and local Win32 calls only; every remote
++//! memory operation goes through `memdiver::Process` (no private
++//! `VirtualAllocEx`/`WriteProcessMemory` wrappers where memdiver has them).
++//! Faithful port of Grimoire's `execution.rs` and the mechanism half of its
++//! `win.rs` (`reports/inj-i1-design/parity.md` sections 2-3).
++
++use std::ffi::{CStr, c_void};
++use std::ptr::{null, null_mut};
++
++use memdiver::{Address, Process};
++use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
++use windows_sys::Win32::Foundation::{
++    CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
++};
++use windows_sys::Win32::Storage::FileSystem::{
++    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
++    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
++    OPEN_EXISTING,
++};
++use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
++use windows_sys::Win32::System::LibraryLoader::{
++    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleFileNameW, GetModuleHandleExW,
++    GetModuleHandleW, GetProcAddress, LoadLibraryW,
++};
++use windows_sys::Win32::System::Memory::{
++    MEM_COMMIT, MEM_FREE, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, VirtualQueryEx,
++};
++use windows_sys::Win32::System::Threading::{
++    CreateRemoteThread, GetExitCodeThread, OpenProcess, PROCESS_CREATE_THREAD,
++    PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
++    WaitForSingleObject,
++};
++
++use crate::error::{CallFailure, FileIdentity, LocalModule, SysError};
++
++/// Maximum wide-path length (the source's `MAX_WIDE_PATH`).
++const MAX_WIDE_PATH: usize = 32_768;
++
++/// An owned process handle with exactly the rights injection needs (the
++/// source's `open_process` mask).
++#[derive(Debug)]
++pub struct InjectorHandle {
++    handle: HANDLE,
++    pid: u32,
++}
++
++// SAFETY: the handle is exclusively owned by this value and closed on drop;
++// the Win32 calls used here are thread-safe on a process handle, so sharing
++// the owner across threads is sound.
++unsafe impl Send for InjectorHandle {}
++// SAFETY: as above; all calls take `&self` and Win32 synchronises them.
++unsafe impl Sync for InjectorHandle {}
++
++impl InjectorHandle {
++    /// Opens the target process with the injection access mask.
++    pub fn open(pid: u32) -> Result<Self, SysError> {
++        let handle = unsafe {
++            // SAFETY: requests only the documented access rights for an
++            // existing process; no inherited handles or security attributes.
++            OpenProcess(
++                PROCESS_CREATE_THREAD
++                    | PROCESS_QUERY_INFORMATION
++                    | PROCESS_VM_OPERATION
++                    | PROCESS_VM_READ
++                    | PROCESS_VM_WRITE,
++                0,
++                pid,
++            )
++        };
++        if handle.is_null() {
++            // SAFETY: no preconditions.
++            Err(SysError::os("open_process", unsafe { GetLastError() }))
++        } else {
++            Ok(Self { handle, pid })
++        }
++    }
++
++    /// The process this handle was opened for.
++    #[must_use]
++    pub const fn pid(&self) -> u32 {
++        self.pid
++    }
++
++    /// The raw process handle.
++    #[must_use]
++    pub fn raw(&self) -> HANDLE {
++        self.handle
++    }
++
++    /// Remote-thread execution (the source's `remote_thread`): creates a
++    /// thread at `start` with `argument`, waits `timeout_ms`, returns the
++    /// thread exit code. Full-width addresses on x64 (the DWORD truncation
++    /// applies only to the thread's exit code, never to its inputs).
++    pub fn remote_thread(
++        &self,
++        start: u64,
++        argument: u64,
++        timeout_ms: u32,
++    ) -> Result<u32, CallFailure> {
++        // Checked narrowing to the build's pointer width FIRST: on an i686
++        // build a high u64 must fail instead of silently truncating to a
++        // wrong (or zero) address.
++        let start = usize::try_from(start).map_err(|_| {
++            CallFailure::new(
++                SysError::msg(
++                    "remote_thread",
++                    "the thread start address exceeds the target address range",
++                ),
++                false,
++            )
++        })?;
++        let argument = usize::try_from(argument).map_err(|_| {
++            CallFailure::new(
++                SysError::msg(
++                    "remote_thread",
++                    "the thread argument address exceeds the target address range",
++                ),
++                false,
++            )
++        })?;
++        if start == 0 {
++            return Err(CallFailure::new(
++                SysError::msg("remote_thread", "the thread start address must not be zero"),
++                false,
++            ));
++        }
++        let start_fn: unsafe extern "system" fn(*mut c_void) -> u32 = unsafe {
++            // SAFETY: both supported targets use the one-argument thread-start
++            // calling convention for the generated stubs (i686 stdcall `ret 4`;
++            // x64 Microsoft ABI). `start` is nonzero (checked after the
++            // pointer-width narrowing above) and is a validated executable
++            // address supplied by the orchestration layer, so transmuting it
++            // to a non-null function pointer is sound.
++            std::mem::transmute(start)
++        };
++        let thread = unsafe {
++            // SAFETY: `start` and `argument` remain valid until this call
++            // completes; optional attributes, stack size and thread id use
++            // defaults.
++            CreateRemoteThread(
++                self.handle,
++                null(),
++                0,
++                Some(start_fn),
++                argument as *mut c_void,
++                0,
++                null_mut(),
++            )
++        };
++        if thread.is_null() {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("remote_thread", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        let thread = OwnedHandle(thread);
++        let wait = unsafe {
++            // SAFETY: the remote thread handle is live and the wait is bounded.
++            WaitForSingleObject(thread.raw(), timeout_ms)
++        };
++        if wait != WAIT_OBJECT_0 {
++            // Captured immediately: nothing may overwrite the thread's
++            // last-error value before it is recorded.
++            let wait_error = if wait == WAIT_TIMEOUT {
++                None
++            } else {
++                // SAFETY: no preconditions.
++                Some(unsafe { GetLastError() })
++            };
++            let code = if wait == WAIT_TIMEOUT {
++                "remote_thread_timeout"
++            } else {
++                "remote_wait"
++            };
++            let message = format!(
++                "remote thread wait returned {wait:#x}; argument memory was left allocated"
++            );
++            return Err(CallFailure::new(
++                match wait_error {
++                    None => SysError::msg(code, message),
++                    Some(os_code) => SysError::os_msg(code, os_code, message),
++                },
++                true,
++            ));
++        }
++        let mut exit_code = 0_u32;
++        let ok = unsafe {
++            // SAFETY: the completed thread handle is live and exit_code is
++            // valid output storage.
++            GetExitCodeThread(thread.raw(), &raw mut exit_code)
++        };
++        if ok == 0 {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("remote_exit_code", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        Ok(exit_code)
++    }
++
++    /// Thread hijack execution (the source's `hijack_thread`): redirects the
++    /// target's first thread through the generated i686 trampoline and waits
++    /// for its completion marker. i686 only (DL-004); all remote memory goes
++    /// through `process`.
++    ///
++    /// On every failure where the hijacked thread may still be executing, the
++    /// trampoline allocation is intentionally kept (`allocations were left
++    /// in place`) and `argument_in_use` is `true`.
++    pub fn hijack_thread(
++        &self,
++        process: &Process,
++        pid: u32,
++        start: u64,
++        argument: u64,
++        timeout_ms: u32,
++    ) -> Result<u32, CallFailure> {
++        #[cfg(not(target_arch = "x86"))]
++        {
++            let _ = (process, pid, start, argument, timeout_ms);
++            Err(CallFailure::new(
++                SysError::msg(
++                    "unsupported",
++                    "thread hijacking is i686-only (DL-004); use RemoteThread on x64",
++                ),
++                false,
++            ))
++        }
++        #[cfg(target_arch = "x86")]
++        {
++            if self.pid != pid || process.pid() != pid {
++                return Err(CallFailure::new(
++                    SysError::msg(
++                        "hijack_target_mismatch",
++                        "the process handle, memory handle and thread pid must name the same target",
++                    ),
++                    false,
++                ));
++            }
++            let start = u32::try_from(start).map_err(|_| {
++                CallFailure::new(
++                    SysError::msg(
++                        "hijack_narrow",
++                        "the entry address exceeds the 32-bit i686 address range",
++                    ),
++                    false,
++                )
++            })?;
++            let argument = u32::try_from(argument).map_err(|_| {
++                CallFailure::new(
++                    SysError::msg(
++                        "hijack_narrow",
++                        "the context address exceeds the 32-bit i686 address range",
++                    ),
++                    false,
++                )
++            })?;
++            hijack::run(self, process, pid, start, argument, timeout_ms)
++        }
++    }
++
++    /// Flushes the target's instruction cache (GAPS-001: memdiver exposes no
++    /// flush primitive; the source called `FlushInstructionCache` after
++    /// writing generated code).
++    pub fn flush_instruction_cache(&self, base: usize, len: usize) -> Result<(), SysError> {
++        let ok = unsafe {
++            // SAFETY: the range is a live remote allocation the caller wrote;
++            // the call only flushes caches.
++            FlushInstructionCache(self.handle, base as *const c_void, len)
++        };
++        if ok == 0 {
++            // SAFETY: no preconditions.
++            Err(SysError::os("cache_flush", unsafe { GetLastError() }))
++        } else {
++            Ok(())
++        }
++    }
++}
++
++impl Drop for InjectorHandle {
++    fn drop(&mut self) {
++        // SAFETY: this wrapper owns one live handle and closes it exactly once.
++        unsafe {
++            CloseHandle(self.handle);
++        }
++    }
++}
++
++/// An owned kernel handle (thread/snapshot handles, the source's
++/// `OwnedHandle`).
++pub(crate) struct OwnedHandle(HANDLE);
++
++impl OwnedHandle {
++    pub(crate) fn raw(&self) -> HANDLE {
++        self.0
++    }
++}
++
++impl Drop for OwnedHandle {
++    fn drop(&mut self) {
++        // SAFETY: this wrapper owns one live handle and closes it exactly once.
++        unsafe {
++            CloseHandle(self.0);
++        }
++    }
++}
++
++/// Loads a module into the injector's own process (the source's
++/// `load_local`; references are kept so resolved exports stay valid).
++pub fn load_library_local(name: &[u16]) -> Result<LocalModule, SysError> {
++    require_terminated(name, "load_library_local")?;
++    let module = unsafe {
++        // SAFETY: the dependency name is NUL-terminated; the reference is
++        // kept for the process lifetime so resolved exports remain valid.
++        LoadLibraryW(name.as_ptr())
++    };
++    if module.is_null() {
++        // SAFETY: no preconditions; captures the failing load's error.
++        let os_code = unsafe { GetLastError() };
++        Err(SysError::os_msg(
++            "load_library_local",
++            os_code,
++            format!("local LoadLibraryW failed for {name:?}"),
++        ))
++    } else {
++        Ok(LocalModule(module as usize))
++    }
++}
++
++/// Resolves a named export in a locally loaded module (the source's
++/// `resolve_named` lookup).
++pub fn get_proc_address_name(module: LocalModule, name: &CStr) -> Result<usize, SysError> {
++    let procedure = unsafe {
++        // SAFETY: module is live and the import name is terminated.
++        GetProcAddress(module.raw() as HANDLE, name.as_ptr().cast())
++    };
++    match procedure {
++        Some(address) => Ok(address as usize),
++        None => {
++            // SAFETY: no preconditions; captures the failed lookup's error.
++            let os_code = unsafe { GetLastError() };
++            Err(SysError::os_msg(
++                "get_proc_address",
++                os_code,
++                format!("import {name:?} was not found"),
++            ))
++        }
++    }
++}
++
++/// Resolves an ordinal export in a locally loaded module (the source's
++/// `resolve_ordinal` lookup; the documented low-pointer form). Ordinals
++/// outside the 16-bit range would be reinterpreted by `GetProcAddress` as a
++/// string pointer and are rejected first.
++pub fn get_proc_address_ordinal(module: LocalModule, ordinal: u32) -> Result<usize, SysError> {
++    if ordinal > u64::from(u16::MAX) as u32 {
++        return Err(SysError::msg(
++            "get_proc_address",
++            format!("ordinal {ordinal} is outside the 16-bit ordinal range"),
++        ));
++    }
++    let procedure = unsafe {
++        // SAFETY: ordinal imports use the documented low-pointer form.
++        GetProcAddress(module.raw() as HANDLE, ordinal as usize as *const u8)
++    };
++    match procedure {
++        Some(address) => Ok(address as usize),
++        None => {
++            // SAFETY: no preconditions; captures the failed lookup's error.
++            let os_code = unsafe { GetLastError() };
++            Err(SysError::os_msg(
++                "get_proc_address",
++                os_code,
++                format!("ordinal {ordinal} was not found"),
++            ))
++        }
++    }
++}
++
++/// Identifies the module containing a local address (the source's
++/// `verify_procedure` step).
++pub fn module_from_address(address: usize) -> Result<LocalModule, SysError> {
++    let mut module: HANDLE = null_mut();
++    let found = unsafe {
++        // SAFETY: FROM_ADDRESS resolves the module containing the address and
++        // writes a live module handle.
++        GetModuleHandleExW(
++            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
++            address as *const u16,
++            &raw mut module,
++        )
++    };
++    if found == 0 || module.is_null() {
++        // SAFETY: no preconditions; captures the failed lookup's error.
++        let os_code = unsafe { GetLastError() };
++        Err(SysError::os_msg(
++            "module_from_address",
++            os_code,
++            "could not identify an import's actual module",
++        ))
++    } else {
++        Ok(LocalModule(module as usize))
++    }
++}
++
++/// The file path of a locally loaded module as native wide units (the
++/// source's `local_module_path`, kept lossless: the lossy form is only for
++/// display).
++pub fn module_file_name(module: LocalModule) -> Result<Vec<u16>, SysError> {
++    let mut buffer = vec![0_u16; MAX_WIDE_PATH];
++    let written = unsafe {
++        // SAFETY: the module is live and buffer has its declared capacity.
++        GetModuleFileNameW(
++            module.raw() as HANDLE,
++            buffer.as_mut_ptr(),
++            u32::try_from(buffer.len()).unwrap_or(u32::MAX),
++        )
++    };
++    if written == 0 || written as usize >= buffer.len() {
++        // SAFETY: no preconditions; captures the failed query's error.
++        let os_code = unsafe { GetLastError() };
++        return Err(SysError::os_msg(
++            "module_file_name",
++            os_code,
++            "could not read an import module path",
++        ));
++    }
++    buffer.truncate(written as usize);
++    Ok(buffer)
++}
++
++/// Resolves `kernel32!LoadLibraryW` in the injector's own process (the
++/// source's `inject_inner` step).
++pub fn load_library_w_address() -> Result<usize, SysError> {
++    let name: Vec<u16> = crate::trampoline::wide("kernel32.dll");
++    let kernel32 = unsafe {
++        // SAFETY: `name` is NUL-terminated and the system module is loaded in
++        // every Windows process. No module reference is released.
++        GetModuleHandleW(name.as_ptr())
++    };
++    if kernel32.is_null() {
++        // SAFETY: no preconditions.
++        return Err(SysError::os("kernel32_module", unsafe { GetLastError() }));
++    }
++    let procedure = unsafe {
++        // SAFETY: the module handle is live and the static C string is terminated.
++        GetProcAddress(kernel32, c"LoadLibraryW".as_ptr().cast())
++    };
++    match procedure {
++        Some(address) => Ok(address as usize),
++        // SAFETY: no preconditions.
++        None => Err(SysError::os("load_library_address", unsafe {
++            GetLastError()
++        })),
++    }
++}
++
++/// File identity for `same_file` (the source's `file_identity`). Accepts
++/// unterminated native wide units (as `OsStr::encode_wide` produces) and
++/// terminates them at this FFI boundary; embedded NULs are still rejected.
++pub fn file_identity(path: &[u16]) -> Result<FileIdentity, SysError> {
++    if path.is_empty() || path.contains(&0) {
++        return Err(SysError::msg(
++            "file_identity",
++            "the wide path must be non-empty with no embedded NUL",
++        ));
++    }
++    let mut terminated = path.to_vec();
++    terminated.push(0);
++    let path = &terminated[..];
++    let handle = unsafe {
++        // SAFETY: opens only the named existing file for attribute reading;
++        // the sharing mode allows other processes to keep their handles.
++        CreateFileW(
++            path.as_ptr(),
++            FILE_READ_ATTRIBUTES,
++            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++            null(),
++            OPEN_EXISTING,
++            FILE_FLAG_BACKUP_SEMANTICS,
++            null_mut(),
++        )
++    };
++    if handle == INVALID_HANDLE_VALUE {
++        // SAFETY: no preconditions.
++        return Err(SysError::os("file_identity_open", unsafe {
++            GetLastError()
++        }));
++    }
++    let handle = OwnedHandle(handle);
++    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe {
++        // SAFETY: zero initialization is valid for the output structure and
++        // the live handle accepts attribute queries.
++        std::mem::zeroed()
++    };
++    let ok = unsafe {
++        // SAFETY: output points to a valid structure of the expected type.
++        GetFileInformationByHandle(handle.raw(), &raw mut information)
++    };
++    if ok == 0 {
++        // SAFETY: no preconditions.
++        return Err(SysError::os("file_identity", unsafe { GetLastError() }));
++    }
++    let index =
++        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
++    let size = (u64::from(information.nFileSizeHigh) << 32) | u64::from(information.nFileSizeLow);
++    let last_write = (u64::from(information.ftLastWriteTime.dwHighDateTime) << 32)
++        | u64::from(information.ftLastWriteTime.dwLowDateTime);
++    Ok(FileIdentity {
++        volume: information.dwVolumeSerialNumber,
++        index,
++        size,
++        last_write,
++    })
++}
++
++/// One queried virtual region (the `VirtualQueryEx` fields the mapping scan
++/// needs beyond memdiver's `Region` — notably `AllocationBase`, GAPS-006).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct VirtualRegion {
++    /// The region's base address.
++    pub base: u64,
++    /// The region size in bytes (at least 1).
++    pub size: u64,
++    /// The base of the allocation the region belongs to.
++    pub allocation_base: u64,
++    /// Whether the region is committed (`MEM_COMMIT`).
++    pub committed: bool,
++    /// Whether the region is private (`MEM_PRIVATE`).
++    pub private: bool,
++    /// Whether the region is free (`MEM_FREE`).
++    pub free: bool,
++}
++
++/// Queries one virtual region of the target (the source's `VirtualQueryEx`
++/// step in `manual_mapping_exists`). Returns `Ok(None)` for an ordinary gap
++/// (the source's loop skips 64 KiB). Any other query failure is terminal and
++/// carries its Win32 code — on x64 the scan would otherwise step through an
++/// unbounded address space while the target is gone.
++///
++/// # Errors
++///
++/// Returns `virtual_query` with the raw code when the query fails for a
++/// reason other than "no such region".
++pub fn virtual_query(
++    process: &InjectorHandle,
++    address: u64,
++) -> Result<Option<VirtualRegion>, SysError> {
++    let mut information: MEMORY_BASIC_INFORMATION = unsafe {
++        // SAFETY: all-zero initialization is valid for the output structure,
++        // which VirtualQueryEx fully writes on success.
++        std::mem::zeroed()
++    };
++    let queried = unsafe {
++        // SAFETY: `information` is writable with its exact documented size;
++        // this only queries the selected process's address space.
++        VirtualQueryEx(
++            process.raw(),
++            address as usize as *const c_void,
++            &raw mut information,
++            size_of::<MEMORY_BASIC_INFORMATION>(),
++        )
++    };
++    if queried == 0 {
++        // SAFETY: no preconditions; captured to tell a gap from a failure.
++        let os_code = unsafe { GetLastError() };
++        if os_code == ERROR_INVALID_PARAMETER {
++            return Ok(None);
++        }
++        return Err(SysError::os("virtual_query", os_code));
++    }
++    let base = information.BaseAddress as usize as u64;
++    let size = information.RegionSize.max(1) as u64;
++    Ok(Some(VirtualRegion {
++        base,
++        size,
++        allocation_base: information.AllocationBase as usize as u64,
++        committed: information.State == MEM_COMMIT,
++        private: information.Type == MEM_PRIVATE,
++        free: information.State == MEM_FREE,
++    }))
++}
++
++/// Rejects empty or unterminated wide strings before they reach a Win32 API
++/// that reads past the slice (the SAFETY comments of the local helpers rely
++/// on termination).
++fn require_terminated(name: &[u16], code: &'static str) -> Result<(), SysError> {
++    if name.is_empty() || name.last() != Some(&0) {
++        return Err(SysError::msg(
++            code,
++            "the wide name must be non-empty and NUL-terminated",
++        ));
++    }
++    Ok(())
++}
++
++/// A `memdiver` remote allocation that can be deliberately kept (the source's
++/// `RemoteAllocation`/`ExecutionAllocation` guards): dropping frees, `keep`
++/// leaks on purpose when a remote thread may still be executing.
++#[derive(Debug)]
++pub struct KeepableAllocation<'p> {
++    inner: Option<memdiver::Allocation<'p>>,
++}
++
++impl<'p> KeepableAllocation<'p> {
++    /// Wraps a remote allocation (frees on drop unless `keep` is called).
++    #[must_use]
++    pub fn new(allocation: memdiver::Allocation<'p>) -> Self {
++        Self {
++            inner: Some(allocation),
++        }
++    }
++
++    /// The allocation base.
++    #[must_use]
++    pub fn base(&self) -> Address {
++        self.inner
++            .as_ref()
++            .map(memdiver::Allocation::base)
++            .unwrap_or(Address::NULL)
++    }
++
++    /// Marks the allocation as intentionally kept: it is deliberately leaked
++    /// and never freed (the target may still be executing out of it).
++    pub fn keep(&mut self) {
++        if let Some(allocation) = self.inner.take() {
++            std::mem::forget(allocation);
++        }
++    }
++}
++
++/// Reads a u32 from the target (the source's `read_remote_u32`); the read
++/// cause is kept so callers can attach it.
++#[cfg(target_arch = "x86")]
++pub(crate) fn read_remote_u32(process: &Process, address: u32) -> Result<u32, memdiver::Error> {
++    process.read_value::<u32>(Address::new(u64::from(address)))
++}
++
++/// Writes bytes and verifies them by reading them back exactly (the source's
++/// `write_checked`, hijack codes and message preserved).
++#[cfg(target_arch = "x86")]
++pub(crate) fn write_checked(process: &Process, address: u32, bytes: &[u8]) -> Result<(), SysError> {
++    let base = Address::new(u64::from(address));
++    process.write(base, bytes).map_err(|source| {
++        let message = source.to_string();
++        SysError::with_source("hijack_write", message, source)
++    })?;
++    let mut read_back = vec![0_u8; bytes.len()];
++    // The source reports read failures and mismatches with the same code and
++    // message; the I/O cause stays in the source chain.
++    process.read(base, &mut read_back).map_err(|source| {
++        SysError::with_source(
++            "hijack_write_mismatch",
++            "hijack bytes did not read back exactly",
++            source,
++        )
++    })?;
++    if read_back != bytes {
++        return Err(SysError::msg(
++            "hijack_write_mismatch",
++            "hijack bytes did not read back exactly",
++        ));
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn unterminated_wide_names_are_rejected() {
++        assert!(load_library_local(&[b'a' as u16]).is_err());
++        assert!(load_library_local(&[]).is_err());
++        assert!(file_identity(&[b'a' as u16]).is_err());
++    }
++
++    #[test]
++    fn ordinals_outside_the_16_bit_range_are_rejected() {
++        let error = get_proc_address_ordinal(LocalModule(0), 0x1_0000).expect_err("range");
++        assert_eq!(error.code, "get_proc_address");
++    }
++
++    #[test]
++    fn zero_start_addresses_are_rejected_before_transmute() {
++        let handle = InjectorHandle::open(std::process::id()).expect("own process");
++        let failure = handle.remote_thread(0, 0, 1).expect_err("zero start");
++        assert_eq!(failure.error.code, "remote_thread");
++    }
++
++    #[test]
++    fn kept_allocations_stay_allocated_and_dropped_ones_are_released() {
++        use memdiver::{Process, Protection};
++
++        let process = Process::open(std::process::id()).expect("own process");
++        let handle = InjectorHandle::open(std::process::id()).expect("own process");
++        // keep() must LEAK the allocation: the region stays committed.
++        let allocation = process
++            .allocate(0x1000, Protection::READ | Protection::WRITE)
++            .expect("allocate");
++        let mut kept = KeepableAllocation::new(allocation);
++        let base = kept.base().get();
++        kept.keep();
++        drop(kept);
++        // The guard is gone: a no-op keep() would have freed the region here.
++        let region = virtual_query(&handle, base)
++            .expect("kept region query must succeed")
++            .expect("kept region must exist");
++        assert!(region.committed, "a kept allocation must remain committed");
++
++        // Dropping (the normal path) must release it to MEM_FREE.
++        let allocation = process
++            .allocate(0x1000, Protection::READ | Protection::WRITE)
++            .expect("allocate");
++        let freed = KeepableAllocation::new(allocation);
++        let base = freed.base().get();
++        drop(freed);
++        let region = virtual_query(&handle, base)
++            .expect("freed region query must succeed")
++            .expect("freed region must exist");
++        assert!(
++            region.free,
++            "a dropped allocation must be released to MEM_FREE"
++        );
++    }
++}
++
++#[cfg(target_arch = "x86")]
++mod hijack {
++    //! The i686 thread hijack (ported from the source's `hijack_thread`).
++
++    use windows_sys::Win32::Foundation::{
++        GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
++    };
++    use windows_sys::Win32::System::Diagnostics::Debug::{
++        CONTEXT, CONTEXT_CONTROL_X86, GetThreadContext, SetThreadContext,
++    };
++    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
++        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
++    };
++    use windows_sys::Win32::System::Threading::{
++        GetProcessIdOfThread, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
++        THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_CONTEXT, THREAD_SUSPEND_RESUME,
++        THREAD_SYNCHRONIZE, WaitForSingleObject,
++    };
++
++    use memdiver::Protection;
++
++    use super::{
++        CallFailure, InjectorHandle, KeepableAllocation, OwnedHandle, Process, SysError,
++        read_remote_u32, write_checked,
++    };
++    use crate::trampoline::build_hijack_trampoline;
++
++    pub(super) fn run(
++        handle: &InjectorHandle,
++        process: &Process,
++        pid: u32,
++        start: u32,
++        argument: u32,
++        timeout_ms: u32,
++    ) -> Result<u32, CallFailure> {
++        let snapshot = unsafe {
++            // SAFETY: thread snapshots use zero as the process selector.
++            CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
++        };
++        if snapshot == INVALID_HANDLE_VALUE {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("thread_snapshot", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        let snapshot = OwnedHandle(snapshot);
++        let mut entry: THREADENTRY32 = unsafe {
++            // SAFETY: all-zero initialization plus dwSize is the ToolHelp contract.
++            std::mem::zeroed()
++        };
++        entry.dwSize = size_of::<THREADENTRY32>() as u32;
++        let mut available = unsafe {
++            // SAFETY: snapshot is live and entry is writable with dwSize set.
++            Thread32First(snapshot.raw(), &raw mut entry)
++        } != 0;
++        if !available {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("thread_snapshot", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        let mut candidates = Vec::new();
++        while available {
++            if entry.th32OwnerProcessID == pid {
++                candidates.push(entry.th32ThreadID);
++            }
++            available = unsafe {
++                // SAFETY: same live snapshot and reusable output structure.
++                Thread32Next(snapshot.raw(), &raw mut entry)
++            } != 0;
++        }
++        // The initial client thread avoids Wine's internal worker threads, which
++        // can already own loader or synchronization locks needed by LoadLibraryW.
++        let Some(thread_id) = candidates.into_iter().next() else {
++            return Err(CallFailure::new(
++                SysError::msg("hijack_no_thread", "the target has no hijackable thread"),
++                false,
++            ));
++        };
++        let thread = unsafe {
++            // SAFETY: requests context/suspend rights plus the query right
++            // GetProcessIdOfThread needs on the selected target thread;
++            // handle inheritance is disabled.
++            OpenThread(
++                THREAD_SUSPEND_RESUME
++                    | THREAD_GET_CONTEXT
++                    | THREAD_SET_CONTEXT
++                    | THREAD_SYNCHRONIZE
++                    | THREAD_QUERY_LIMITED_INFORMATION,
++                0,
++                thread_id,
++            )
++        };
++        if thread.is_null() {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("hijack_open_thread", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        let thread = OwnedHandle(thread);
++        // A thread id can be recycled between the snapshot and OpenThread:
++        // verify the opened thread still belongs to the target before any
++        // suspend or context operation. A failed query is not a confirmed
++        // mismatch: it keeps its own Win32 error (fail closed either way).
++        let owner = unsafe {
++            // SAFETY: the thread handle carries THREAD_QUERY_LIMITED_INFORMATION
++            // (requested above); zero is returned on failure.
++            GetProcessIdOfThread(thread.raw())
++        };
++        if owner == 0 {
++            // SAFETY: no preconditions; captures the failed query's error.
++            return Err(CallFailure::new(
++                SysError::os("hijack_thread_owner", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        if owner != pid {
++            return Err(CallFailure::new(
++                SysError::msg(
++                    "hijack_target_mismatch",
++                    "the selected thread no longer belongs to the target process",
++                ),
++                false,
++            ));
++        }
++        let previous = unsafe {
++            // SAFETY: the thread handle allows suspend/resume.
++            SuspendThread(thread.raw())
++        };
++        if previous == u32::MAX {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("hijack_suspend", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        let mut suspended = SuspendedThread {
++            thread: thread.raw(),
++            resumed: false,
++        };
++        if previous != 0 {
++            return Err(CallFailure::new(
++                SysError::msg(
++                    "hijack_already_suspended",
++                    "the selected thread was already suspended; its suspension count was restored",
++                ),
++                false,
++            ));
++        }
++        let mut context: CONTEXT = unsafe {
++            // SAFETY: all-zero initialization is valid for CONTEXT; ContextFlags
++            // then selects the control subset required by GetThreadContext.
++            std::mem::zeroed()
++        };
++        context.ContextFlags = CONTEXT_CONTROL_X86;
++        if unsafe {
++            // SAFETY: the suspended thread handle allows context reads and
++            // context points to a valid structure of the exact expected type.
++            GetThreadContext(thread.raw(), &raw mut context)
++        } == 0
++        {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("hijack_get_context", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        let original_eip = context.Eip;
++        let allocation = process.allocate(
++            0x1000,
++            Protection::READ | Protection::WRITE | Protection::EXECUTE,
++        );
++        let allocation = match allocation {
++            Ok(allocation) => KeepableAllocation::new(allocation),
++            Err(error) => {
++                let message = error.to_string();
++                return Err(CallFailure::new(
++                    SysError::with_source("hijack_alloc", message, error),
++                    false,
++                ));
++            }
++        };
++        let mut allocation = allocation;
++        let code_address = allocation.base().get() as u32;
++        let context_address = code_address + 0x80;
++        let trampoline = build_hijack_trampoline(original_eip, context_address)
++            .map_err(|error| CallFailure::new(error, false))?;
++        let mut remote_context = Vec::new();
++        for value in [start, argument, 0, 0] {
++            remote_context.extend(value.to_le_bytes());
++        }
++        write_checked(process, code_address, &trampoline)
++            .map_err(|error| CallFailure::new(error, false))?;
++        write_checked(process, context_address, &remote_context)
++            .map_err(|error| CallFailure::new(error, false))?;
++        if let Err(error) =
++            handle.flush_instruction_cache(allocation.base().get() as usize, trampoline.len())
++        {
++            return Err(CallFailure::new(error.recode("hijack_cache_flush"), false));
++        }
++        context.Eip = code_address;
++        if unsafe {
++            // SAFETY: the thread remains suspended and context is a valid control
++            // subset; only EIP changes. The trampoline restores every register.
++            SetThreadContext(thread.raw(), &raw const context)
++        } == 0
++        {
++            // SAFETY: no preconditions.
++            return Err(CallFailure::new(
++                SysError::os("hijack_set_context", unsafe { GetLastError() }),
++                false,
++            ));
++        }
++        if unsafe {
++            // SAFETY: resumes exactly the suspension performed above.
++            ResumeThread(thread.raw())
++        } == u32::MAX
++        {
++            // SAFETY: no preconditions.
++            let resume_error = unsafe { GetLastError() };
++            context.Eip = original_eip;
++            let restored = unsafe {
++                // SAFETY: resume failed, so the thread is still suspended.
++                // Restore its original EIP before the guard resumes it.
++                SetThreadContext(thread.raw(), &raw const context)
++            } != 0;
++            if restored {
++                // The guard resumes the thread with its original context; the
++                // allocations can be freed.
++                return Err(CallFailure::new(
++                    SysError::os("hijack_resume", resume_error),
++                    false,
++                ));
++            }
++            // SAFETY: no preconditions; captures the restore's error.
++            let restore_error = unsafe { GetLastError() };
++            // The thread may resume into the trampoline at any time: keep the
++            // allocation and report the argument in use (the source returned
++            // false here — a fail-closed strengthening recorded in the
++            // parity list). Both OS codes survive in the message.
++            allocation.keep();
++            return Err(CallFailure::new(
++                SysError::os_msg(
++                    "hijack_resume",
++                    resume_error,
++                    format!(
++                        "Win32 error {resume_error} ({resume_error:#x});                          restoring the original context failed with                          Win32 error {restore_error} ({restore_error:#x})"
++                    ),
++                ),
++                true,
++            ));
++        }
++        suspended.resumed = true;
++        let deadline =
++            std::time::Instant::now() + std::time::Duration::from_millis(u64::from(timeout_ms));
++        loop {
++            if read_remote_u32(process, context_address + 12).ok() == Some(1) {
++                let result = match read_remote_u32(process, context_address + 8) {
++                    Ok(result) => result,
++                    Err(source) => {
++                        allocation.keep();
++                        return Err(CallFailure::new(
++                            SysError::with_source(
++                                "hijack_result",
++                                "could not read the hijack result",
++                                source,
++                            ),
++                            true,
++                        ));
++                    }
++                };
++                if let Err(error) =
++                    confirm_trampoline_returned(thread.raw(), code_address, trampoline.len() as u32)
++                {
++                    allocation.keep();
++                    return Err(CallFailure::new(error, true));
++                }
++                return Ok(result);
++            }
++            let state = unsafe {
++                // SAFETY: nonblocking poll of a live thread handle.
++                WaitForSingleObject(thread.raw(), 0)
++            };
++            if state == WAIT_OBJECT_0 {
++                allocation.keep();
++                return Err(CallFailure::new(
++                    SysError::msg(
++                        "hijack_thread_exited",
++                        "the hijacked thread exited before reporting completion",
++                    ),
++                    true,
++                ));
++            }
++            if std::time::Instant::now() >= deadline {
++                allocation.keep();
++                return Err(CallFailure::new(
++                    SysError::msg(
++                        "hijack_timeout",
++                        "the hijacked call did not complete; the thread remains resumed and allocations were left in place",
++                    ),
++                    true,
++                ));
++            }
++            if state == WAIT_TIMEOUT {
++                std::thread::sleep(std::time::Duration::from_millis(10));
++            }
++            if state != WAIT_OBJECT_0 && state != WAIT_TIMEOUT {
++                allocation.keep();
++                // SAFETY: no preconditions.
++                let error = unsafe { GetLastError() };
++                return Err(CallFailure::new(SysError::os("hijack_wait", error), true));
++            }
++        }
++    }
++
++    /// The source's `confirm_trampoline_returned`: waits until the hijacked
++    /// thread has left the trampoline before its memory may be freed.
++    fn confirm_trampoline_returned(
++        thread: windows_sys::Win32::Foundation::HANDLE,
++        code: u32,
++        code_len: u32,
++    ) -> Result<(), SysError> {
++        for _ in 0..1_000 {
++            if unsafe {
++                // SAFETY: the thread handle allows suspension; its previous
++                // state is restored by the matching resume below.
++                SuspendThread(thread)
++            } == u32::MAX
++            {
++                // SAFETY: no preconditions.
++                return Err(SysError::os("hijack_confirm_suspend", unsafe {
++                    GetLastError()
++                }));
++            }
++            let mut context: CONTEXT = unsafe {
++                // SAFETY: all-zero initialization with the control subset
++                // selected below is valid for GetThreadContext.
++                std::mem::zeroed()
++            };
++            context.ContextFlags = CONTEXT_CONTROL_X86;
++            let read = unsafe {
++                // SAFETY: context is a valid output structure and the suspended
++                // thread permits context reads.
++                GetThreadContext(thread, &raw mut context)
++            };
++            let context_error = if read == 0 {
++                // SAFETY: no preconditions; captured before anything else can
++                // overwrite the thread's last-error value.
++                Some(unsafe { GetLastError() })
++            } else {
++                None
++            };
++            let eip = context.Eip;
++            let resumed = unsafe {
++                // SAFETY: restores the thread to its state before this check.
++                ResumeThread(thread)
++            } != u32::MAX;
++            if !resumed {
++                // SAFETY: no preconditions.
++                let resume_error = unsafe { GetLastError() };
++                return Err(match context_error {
++                    Some(context_error) => SysError::os_msg(
++                        "hijack_confirm_resume",
++                        resume_error,
++                        format!(
++                            "Win32 error {resume_error} ({resume_error:#x}); \
++                             reading the thread context failed with \
++                             Win32 error {context_error} ({context_error:#x})"
++                        ),
++                    ),
++                    None => SysError::os("hijack_confirm_resume", resume_error),
++                });
++            }
++            if let Some(context_error) = context_error {
++                return Err(SysError::os("hijack_confirm_context", context_error));
++            }
++            let end = code
++                .checked_add(code_len)
++                .ok_or_else(|| SysError::msg("hijack_confirm", "code range overflow"))?;
++            if eip < code || eip >= end {
++                return Ok(());
++            }
++            std::thread::sleep(std::time::Duration::from_millis(1));
++        }
++        Err(SysError::msg(
++            "hijack_confirm_timeout",
++            "the thread did not leave the hijack trampoline; its allocation was retained",
++        ))
++    }
++
++    /// The source's `SuspendedThread`: resumes the suspension it owns unless
++    /// the flow already resumed it.
++    struct SuspendedThread {
++        thread: windows_sys::Win32::Foundation::HANDLE,
++        resumed: bool,
++    }
++
++    impl Drop for SuspendedThread {
++        fn drop(&mut self) {
++            if !self.resumed {
++                unsafe {
++                    // SAFETY: balances the suspension owned by this guard.
++                    ResumeThread(self.thread);
++                }
++            }
++        }
++    }
++}
+diff --git a/memdiver-inject/Cargo.toml b/memdiver-inject/Cargo.toml
+index 90146be..7faec1a 100644
+--- a/memdiver-inject/Cargo.toml
++++ b/memdiver-inject/Cargo.toml
+@@ -16,6 +16,7 @@ path = "src/lib.rs"
+ 
+ [dependencies]
+ memdiver.workspace = true
++memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.4.0" }
+ memdiver-image.workspace = true
+ 
+ [lints]
+diff --git a/memdiver-inject/src/error.rs b/memdiver-inject/src/error.rs
+index dcfe644..112ff8a 100644
+--- a/memdiver-inject/src/error.rs
++++ b/memdiver-inject/src/error.rs
+@@ -37,6 +37,8 @@ pub enum InjectError {
+         code: &'static str,
+         /// Preserved rejection message.
+         reason: String,
++        /// Optional underlying cause kept alongside the preserved message.
++        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+     },
+     /// The platform or target cannot perform the requested operation (for
+     /// example `Execution::HijackThread` on an x64 target).
+@@ -54,7 +56,7 @@ pub enum InjectError {
+         /// Stable stage code.
+         code: &'static str,
+         /// The memdiver error, kept as the source chain with its OS code.
+-        source: memdiver::Error,
++        source: Box<dyn std::error::Error + Send + Sync>,
+     },
+     /// A local operating-system call failed; `os_code` is the raw Win32/
+     /// errno value.
+@@ -82,12 +84,13 @@ pub enum InjectError {
+ /// reported, never silently leaked, and never freed underneath a possibly
+ /// running thread. When `argument_in_use` is `true` the call's remote
+ /// argument allocation must not be freed by the caller either.
+-#[derive(Clone, Debug, PartialEq, Eq)]
++#[derive(Debug)]
+ pub struct ExecutionError {
+     code: &'static str,
+     message: String,
+     argument_in_use: bool,
+     allocations_kept: bool,
++    source: Option<Box<dyn std::error::Error + Send + Sync>>,
+ }
+ 
+ impl ExecutionError {
+@@ -104,6 +107,27 @@ impl ExecutionError {
+             message: message.into(),
+             argument_in_use,
+             allocations_kept,
++            source: None,
++        }
++    }
++
++    /// Creates an execution error that keeps the mechanism failure in the
++    /// source chain (composite failures keep both causes, see
++    /// [`BothCauses`]).
++    #[must_use]
++    pub fn with_source(
++        code: &'static str,
++        message: impl Into<String>,
++        argument_in_use: bool,
++        allocations_kept: bool,
++        source: impl Into<Box<dyn std::error::Error + Send + Sync>>,
++    ) -> Self {
++        Self {
++            code,
++            message: message.into(),
++            argument_in_use,
++            allocations_kept,
++            source: Some(source.into()),
+         }
+     }
+ 
+@@ -141,9 +165,47 @@ impl fmt::Display for ExecutionError {
+     }
+ }
+ 
+-impl std::error::Error for ExecutionError {}
++impl std::error::Error for ExecutionError {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        self.source.as_ref().map(|source| source.as_ref() as _)
++    }
++}
+ 
+ impl InjectError {
++    /// Wraps a failed `memdiver` operation with its stage code.
++    #[must_use]
++    pub fn memory(
++        code: &'static str,
++        source: impl std::error::Error + Send + Sync + 'static,
++    ) -> Self {
++        Self::Memory {
++            code,
++            source: Box::new(source),
++        }
++    }
++
++    /// The failure's message text without its stage code, as the source's
++    /// report field carried it (`report.message`) — used when composing the
++    /// source's wrapping messages (`load dependency ...`, `refresh modules:`).
++    #[must_use]
++    pub fn message_text(&self) -> String {
++        match self {
++            Self::Io { source, .. } => format!("read DLL: {source}"),
++            Self::ImageTooLarge => "the DLL exceeds the manual-map input budget".to_owned(),
++            Self::Pe(error) => error.to_string(),
++            Self::Rejected { reason, .. } => reason.clone(),
++            Self::Unsupported { operation, reason } => {
++                format!("{operation} is unsupported: {reason}")
++            }
++            Self::Memory { source, .. } => source.to_string(),
++            Self::Platform { os_code, .. } => format!("Win32 error {os_code} ({os_code:#x})"),
++            Self::Entry => {
++                "the runtime's DLL_PROCESS_ATTACH initialization returned false".to_owned()
++            }
++            Self::Execution(error) => error.message().to_owned(),
++        }
++    }
++
+     /// The stable report code of this failure (parity list section 5).
+     #[must_use]
+     pub fn code(&self) -> &'static str {
+@@ -167,6 +229,22 @@ impl InjectError {
+         Self::Rejected {
+             code,
+             reason: reason.into(),
++            source: None,
++        }
++    }
++
++    /// A preserved rejection message with an underlying cause kept in the
++    /// source chain (composite failures keep both).
++    #[must_use]
++    pub fn rejected_with_source(
++        code: &'static str,
++        reason: impl Into<String>,
++        source: impl std::error::Error + Send + Sync + 'static,
++    ) -> Self {
++        Self::Rejected {
++            code,
++            reason: reason.into(),
++            source: Some(Box::new(source)),
+         }
+     }
+ }
+@@ -174,8 +252,8 @@ impl InjectError {
+ impl fmt::Display for InjectError {
+     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+         match self {
+-            Self::Io { path, source } => {
+-                write!(formatter, "read DLL {}: {source}", path.display())
++            Self::Io { source, .. } => {
++                write!(formatter, "read DLL: {source}")
+             }
+             Self::ImageTooLarge => {
+                 formatter.write_str("the DLL exceeds the manual-map input budget")
+@@ -201,13 +279,50 @@ impl std::error::Error for InjectError {
+         match self {
+             Self::Io { source, .. } => Some(source),
+             Self::Pe(error) => Some(error),
+-            Self::Memory { source, .. } => Some(source),
++            Self::Memory { source, .. } => Some(source.as_ref()),
++            Self::Rejected {
++                source: Some(source),
++                ..
++            } => Some(source.as_ref()),
+             Self::Execution(error) => Some(error),
+             _ => None,
+         }
+     }
+ }
+ 
++/// Two causes of one failure (composite failures keep both).
++#[derive(Debug)]
++pub struct BothCauses {
++    first: Box<dyn std::error::Error + Send + Sync>,
++    second: Box<dyn std::error::Error + Send + Sync>,
++}
++
++impl BothCauses {
++    /// Pairs both causes of a composite failure.
++    #[must_use]
++    pub fn new(
++        first: impl std::error::Error + Send + Sync + 'static,
++        second: impl std::error::Error + Send + Sync + 'static,
++    ) -> Self {
++        Self {
++            first: Box::new(first),
++            second: Box::new(second),
++        }
++    }
++}
++
++impl fmt::Display for BothCauses {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(formatter, "{}; additionally: {}", self.first, self.second)
++    }
++}
++
++impl std::error::Error for BothCauses {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        Some(self.first.as_ref() as _)
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -228,13 +343,13 @@ mod tests {
+             "manual_pe"
+         );
+         assert_eq!(
+-            InjectError::Memory {
+-                code: "manual_image_alloc",
+-                source: memdiver::Error::Unsupported {
++            InjectError::memory(
++                "manual_image_alloc",
++                memdiver::Error::Unsupported {
+                     operation: "test",
+                     reason: "test",
+                 },
+-            }
++            )
+             .code(),
+             "manual_image_alloc"
+         );
+diff --git a/memdiver-inject/src/flow.rs b/memdiver-inject/src/flow.rs
+new file mode 100644
+index 0000000..bb8bde5
+--- /dev/null
++++ b/memdiver-inject/src/flow.rs
+@@ -0,0 +1,736 @@
++//! Windows injection flows: the source's `inject_inner` dispatch and the
++//! `manual_map::remote::inject` half, over memdiver memory and
++//! `memdiver-inject-sys` thread control.
++
++use std::ffi::CString;
++use std::path::Path;
++
++use memdiver::{Address, Process, Protection};
++
++use crate::entry::{build_entry_stub, build_entry_stub_x64};
++use crate::error::{BothCauses, ExecutionError, InjectError};
++use crate::imports::ImportResolver;
++use crate::inject::{
++    InjectReport, InjectStatus, Injector, KeepableAllocation, RemoteCall, RemoteExecutor,
++    is_bits64, remote_load_library,
++};
++use crate::mapping::{ImageInfo, MappedImage, SectionProtection, section_protection};
++use crate::options::{Execution, InjectOptions, ManualMapOptions, Method};
++
++impl Injector {
++    pub(crate) fn inject_windows(
++        &self,
++        dll: &Path,
++        method: Method,
++        execution: Execution,
++        options: &InjectOptions,
++    ) -> Result<InjectReport, InjectError> {
++        let pid = self.process().pid();
++        // The loader and the entry stub receive the native wide path
++        // losslessly; `requested` is only the string form for x64 module
++        // matching and the report. Validated FIRST: an embedded NUL would
++        // make the loader and the identity checks see a different path than
++        // the one declared trusted.
++        use std::os::windows::ffi::OsStrExt;
++        let path_wide: Vec<u16> = dll.as_os_str().encode_wide().collect();
++        if path_wide.contains(&0) {
++            return Err(InjectError::rejected(
++                "path_invalid",
++                "the DLL path contains an embedded NUL",
++            ));
++        }
++        // DL-004: hijacking is i686-only for both the build (the trampoline
++        // is i686 machine code) and the target (a 64-bit target has no
++        // i686 thread context to redirect). The target width query is the
++        // only read before this rejection.
++        let bits64 = is_bits64(self.process())?;
++        if execution == Execution::HijackThread && (!cfg!(target_arch = "x86") || bits64) {
++            return Err(InjectError::Unsupported {
++                operation: "hijack-thread",
++                reason: "thread hijacking is i686-only (DL-004); use remote-thread on x64",
++            });
++        }
++        // The injector's machine architecture must match the target: the
++        // LoadLibraryW address is resolved in the injector and the entry
++        // stubs are build-specific machine code. Pointer width alone is not
++        // enough (AMD64 vs ARM64); the machine is read from the target's
++        // main module PE header and anything unestablished fails closed
++        // (additive rejection, DL-008).
++        if !matches!(
++            (build_machine(), target_machine(self.process())?),
++            (MachineKind::I386, MachineKind::I386) | (MachineKind::Amd64, MachineKind::Amd64)
++        ) {
++            return Err(InjectError::Unsupported {
++                operation: "inject",
++                reason: "the injector architecture must match the target process",
++            });
++        }
++        // The source's pre-check order: module scan, then mapping scan.
++        if self.is_loaded(dll)? || Injector::mapping_exists(self, dll)? {
++            return Ok(InjectReport {
++                target_pid: pid,
++                module: None,
++                status: InjectStatus::AlreadyLoaded,
++            });
++        }
++        let load_library = memdiver_inject_sys::load_library_w_address().map_err(|error| {
++            InjectError::Platform {
++                code: error.code,
++                os_code: error.os_code,
++            }
++        })?;
++        // Every remote-thread start address must be established in the
++        // target: the LoadLibrary method runs the injector's LoadLibraryW
++        // directly, and manual-map dependency loads run the same address
++        // through the import resolver (the generated stub itself is
++        // established by construction).
++        crate::inject::establish_remote_entry(self.process(), load_library as u64)?;
++        // Clamp to a finite wait: u32::MAX would be INFINITE for
++        // WaitForSingleObject while the hijack deadline stays finite.
++        let timeout_ms = u32::try_from(options.load_timeout().as_millis())
++            .unwrap_or(u32::MAX)
++            .min(u32::MAX - 1);
++        let mut executor = RemoteExecutor::new(self.process(), pid, execution, timeout_ms)?;
++        let module = match method {
++            Method::LoadLibrary => remote_load_library(
++                self.process(),
++                &mut executor,
++                load_library as u64,
++                &path_wide,
++                false,
++            )?,
++            Method::ManualMap => manual_map(
++                self.process(),
++                &mut executor,
++                dll,
++                &path_wide,
++                options.manual_map(),
++                load_library as u64,
++                bits64,
++            )?,
++        };
++        Ok(InjectReport {
++            target_pid: pid,
++            module: Some(module),
++            status: InjectStatus::Injected { method, execution },
++        })
++    }
++}
++
++/// The source's `manual_map::remote::inject`: validate, allocate, resolve
++/// imports, write, protect, run the entry stub, keep the image resident.
++#[allow(clippy::too_many_arguments)]
++fn manual_map(
++    process: &Process,
++    executor: &mut RemoteExecutor,
++    dll: &Path,
++    path_wide: &[u16],
++    options: &ManualMapOptions,
++    load_library: u64,
++    bits64: bool,
++) -> Result<u64, InjectError> {
++    let file = std::fs::read(dll).map_err(|source| InjectError::Io {
++        path: dll.to_path_buf(),
++        source,
++    })?;
++    if file.len() > options.max_image_bytes() {
++        return Err(InjectError::ImageTooLarge);
++    }
++    let parsed = MappedImage::new(&file, 0)
++        .map_err(|error| InjectError::rejected("manual_pe", error.to_string()))?;
++    if parsed.pe.is_64_bit() != bits64 {
++        // Additive fail-closed rejection: executing the stub needs matching
++        // bitness (recorded in the inj-i3 review record).
++        return Err(InjectError::Unsupported {
++            operation: "manual map",
++            reason: "the image bitness does not match the target process",
++        });
++    }
++    let image_size = parsed.bytes.len();
++    let allocation = process
++        .allocate(image_size, Protection::READ | Protection::WRITE)
++        .map_err(|source| InjectError::memory("manual_image_alloc", source))?;
++    let mut image_allocation = KeepableAllocation::new(allocation);
++    let remote_base = image_allocation.base().get();
++    let mut image = MappedImage::new(&file, remote_base)
++        .map_err(|error| InjectError::rejected("manual_pe", error.to_string()))?;
++    let mut resolver = ImportResolver::new(process, load_library, executor);
++    resolver.resolve(&mut image)?;
++    let tls = image
++        .tls()
++        .map_err(|error| InjectError::rejected("manual_tls", error.to_string()))?;
++    let tls_alloc = if tls.is_some() {
++        let name = CString::new("TlsAlloc")
++            .map_err(|_| InjectError::rejected("manual_tls", "import name contains NUL"))?;
++        resolver.resolve_named(&name)?
++    } else {
++        0
++    };
++    write_verified(
++        process,
++        Address::new(remote_base),
++        &image.bytes,
++        "manual_image_write",
++    )?;
++    protect_image(process, Address::new(remote_base), &image)?;
++    executor
++        .handle()
++        .flush_instruction_cache(remote_base as usize, image.bytes.len())
++        .map_err(|error| InjectError::Platform {
++            code: "manual_cache_flush",
++            os_code: error.os_code,
++        })?;
++
++    let stub_allocation = process
++        .allocate(
++            0x1000,
++            Protection::READ | Protection::WRITE | Protection::EXECUTE,
++        )
++        .map_err(|source| InjectError::memory("manual_stub_alloc", source))?;
++    let mut stub_allocation = KeepableAllocation::new(stub_allocation);
++    let stub_address = stub_allocation.base().get();
++    let (stub, context_address, path_address) = if bits64 {
++        (
++            build_entry_stub_x64(),
++            stub_address + 0x100,
++            stub_address + 0x140,
++        )
++    } else {
++        (
++            build_entry_stub(),
++            stub_address + 0x80,
++            stub_address + 0x100,
++        )
++    };
++    let (tls_index, callbacks) = tls
++        .map(|tls| (tls.index_address, tls.callbacks))
++        .unwrap_or((0, 0));
++    let entry_address = if bits64 {
++        remote_base
++            .checked_add(u64::from(image.pe.entry_point_rva))
++            .ok_or_else(|| InjectError::rejected("manual_entry", "entry address overflow"))?
++    } else {
++        u64::from(
++            u32::try_from(remote_base)
++                .ok()
++                .and_then(|base| base.checked_add(image.pe.entry_point_rva))
++                .ok_or_else(|| InjectError::rejected("manual_entry", "entry address overflow"))?,
++        )
++    };
++    let context = build_context(
++        bits64,
++        remote_base,
++        entry_address,
++        callbacks,
++        path_address,
++        tls_alloc,
++        tls_index,
++    )?;
++    write_verified(
++        process,
++        Address::new(stub_address),
++        &stub,
++        "manual_stub_write",
++    )?;
++    write_verified(
++        process,
++        Address::new(context_address),
++        &context,
++        "manual_context_write",
++    )?;
++    let path: Vec<u8> = path_wide
++        .iter()
++        .copied()
++        .chain(std::iter::once(0))
++        .flat_map(u16::to_le_bytes)
++        .collect();
++    if !stub_path_fits(stub_address, path_address, path.len()) {
++        // Bounded before the write: a failed write may already have modified
++        // the target (additive rejection; the source would have written out
++        // of bounds).
++        return Err(InjectError::rejected(
++            "path_too_long",
++            "the DLL path exceeds the entry stub allocation",
++        ));
++    }
++    write_verified(
++        process,
++        Address::new(path_address),
++        &path,
++        "manual_path_write",
++    )?;
++
++    let result_offset = if bits64 { 0x20_u64 } else { 0x10_u64 };
++    match executor.call(stub_address, context_address) {
++        Ok(exit_code) => {
++            // The image and its loader stub stay resident by design (the
++            // source keeps both allocations on success).
++            image_allocation.keep();
++            stub_allocation.keep();
++            if exit_code == 0 {
++                return Err(InjectError::Entry);
++            }
++            Ok(remote_base)
++        }
++        Err(failure) => {
++            image_allocation.keep();
++            stub_allocation.keep();
++            let failure_code = failure.error.code;
++            let argument_in_use = failure.argument_in_use;
++            let stage = process.read_value::<u32>(Address::new(context_address + result_offset));
++            let (stage_text, read_cause) = match stage {
++                Ok(value) => (value.to_string(), None),
++                Err(error) => ("unreadable".to_owned(), Some(error)),
++            };
++            // The source's message is kept exactly; when the stage read also
++            // failed, both causes stay reachable (composite failures keep
++            // both causes).
++            let message = format!("{}; entry stage={stage_text}", failure.error.message());
++            let source: Box<dyn std::error::Error + Send + Sync> = match read_cause {
++                Some(read) => Box::new(BothCauses::new(failure.error, read)),
++                None => Box::new(failure.error),
++            };
++            Err(InjectError::Execution(ExecutionError::with_source(
++                failure_code,
++                message,
++                argument_in_use,
++                true,
++                source,
++            )))
++        }
++    }
++}
++
++/// The entry-stub context layout (i686 u32 slots at `stub + 0x80`, x64 u64
++/// slots at `stub + 0x100`): `[image_base, entry, callbacks, path, result,
++/// tls_alloc, tls_index_slot]`.
++fn build_context(
++    bits64: bool,
++    remote_base: u64,
++    entry_address: u64,
++    callbacks: u64,
++    path_address: u64,
++    tls_alloc: u64,
++    tls_index: u64,
++) -> Result<Vec<u8>, InjectError> {
++    let mut context = Vec::new();
++    for value in [
++        remote_base,
++        entry_address,
++        callbacks,
++        path_address,
++        0,
++        tls_alloc,
++        tls_index,
++    ] {
++        if bits64 {
++            context.extend(value.to_le_bytes());
++        } else {
++            let value = u32::try_from(value)
++                .map_err(|_| InjectError::rejected("manual_entry", "entry address overflow"))?;
++            context.extend(value.to_le_bytes());
++        }
++    }
++    Ok(context)
++}
++
++/// The target's machine architecture, read from its main module's PE header.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum MachineKind {
++    /// `IMAGE_FILE_MACHINE_I386`.
++    I386,
++    /// `IMAGE_FILE_MACHINE_AMD64`.
++    Amd64,
++    /// Any other or unreadable machine (fail closed).
++    Other(u16),
++}
++
++/// The injector build's machine architecture.
++fn build_machine() -> MachineKind {
++    if cfg!(target_arch = "x86") {
++        MachineKind::I386
++    } else if cfg!(target_arch = "x86_64") {
++        MachineKind::Amd64
++    } else {
++        MachineKind::Other(0)
++    }
++}
++
++/// Reads the machine field of the target's main executable PE header. The
++/// executable is positively identified by its file name matching the
++/// process name (the module table is sorted by load address, so the first
++/// entry can be a DLL); the header must fit inside the module. Any
++/// inability to establish it is `Unsupported` (fail closed).
++fn target_machine(process: &Process) -> Result<MachineKind, InjectError> {
++    fn unestablished() -> InjectError {
++        InjectError::Unsupported {
++            operation: "inject",
++            reason: "the target machine architecture could not be established",
++        }
++    }
++
++    let name = process
++        .name()
++        .map_err(|source| InjectError::memory("module_snapshot", source))?
++        .ok_or_else(unestablished)?;
++    let modules = process
++        .modules()
++        .map_err(|source| InjectError::memory("module_snapshot", source))?;
++    let main = modules
++        .iter()
++        .find(|module| module.name().eq_ignore_ascii_case(&name))
++        .ok_or_else(unestablished)?;
++    let base = main.base().get();
++    let mut dos = [0_u8; 0x40];
++    if main.size() < dos.len() as u64 || process.read(Address::new(base), &mut dos).is_err() {
++        return Err(unestablished());
++    }
++    let lfanew = u64::from(u32::from_le_bytes([
++        dos[0x3c], dos[0x3d], dos[0x3e], dos[0x3f],
++    ]));
++    let mut pe = [0_u8; 6];
++    if lfanew + pe.len() as u64 > main.size()
++        || process.read(Address::new(base + lfanew), &mut pe).is_err()
++    {
++        return Err(unestablished());
++    }
++    classify_pe_machine(&dos, &pe).ok_or_else(unestablished)
++}
++
++/// Classifies a PE machine from the DOS header and the PE signature plus
++/// machine bytes (`None` for malformed headers).
++fn classify_pe_machine(dos: &[u8], pe: &[u8]) -> Option<MachineKind> {
++    if dos.len() < 0x40 || dos.get(..2)? != b"MZ" || pe.len() < 6 || pe.get(..4)? != b"PE\0\0" {
++        return None;
++    }
++    Some(match u16::from_le_bytes([pe[4], pe[5]]) {
++        0x014c => MachineKind::I386,
++        0x8664 => MachineKind::Amd64,
++        other => MachineKind::Other(other),
++    })
++}
++
++/// Whether the entry-stub path write fits the stub allocation (the write
++/// must be bounded before it is issued; a failed write may already have
++/// modified the target).
++fn stub_path_fits(stub_address: u64, path_address: u64, path_len: usize) -> bool {
++    match path_address.checked_add(path_len as u64) {
++        Some(end) => end <= stub_address + 0x1000,
++        None => false,
++    }
++}
++
++/// The source's `write_remote`: write, read back, require an exact match
++/// (`manual_write_mismatch` keeps the source's message shape).
++fn write_verified(
++    process: &Process,
++    address: Address,
++    bytes: &[u8],
++    code: &'static str,
++) -> Result<(), InjectError> {
++    process
++        .write(address, bytes)
++        .map_err(|source| InjectError::memory(code, source))?;
++    let mut read_back = vec![0_u8; bytes.len()];
++    // The source reports read failures and mismatches with the same code and
++    // message (`manual_write_mismatch`, "{code}: remote bytes did not read
++    // back exactly"); the cause stays in the source chain.
++    if let Err(source) = process.read(address, &mut read_back) {
++        return Err(InjectError::rejected_with_source(
++            "manual_write_mismatch",
++            format!("{code}: remote bytes did not read back exactly"),
++            source,
++        ));
++    }
++    if read_back != bytes {
++        return Err(InjectError::rejected(
++            "manual_write_mismatch",
++            format!("{code}: remote bytes did not read back exactly"),
++        ));
++    }
++    Ok(())
++}
++
++/// The source's `protect_image`: headers read-only, sections per the
++/// `section_protection` table.
++fn protect_image(process: &Process, base: Address, image: &MappedImage) -> Result<(), InjectError> {
++    process
++        .protect(base, image.pe.size_of_headers as usize, Protection::READ)
++        .map_err(|source| InjectError::memory("manual_header_protect", source))?;
++    for section in &image.pe.sections {
++        let size = section.loaded_size() as usize;
++        if size == 0 {
++            continue;
++        }
++        let protection = section_protection(section);
++        let target = Address::new(base.get() + u64::from(section.virtual_address));
++        process
++            .protect(target, size, protection_flags(protection))
++            .map_err(|source| InjectError::memory("manual_section_protect", source))?;
++    }
++    Ok(())
++}
++
++/// The source's `PAGE_*` table expressed as memdiver [`Protection`] flags.
++///
++/// `WriteCopy` maps to `Protection::WRITE` alone; memdiver deliberately
++/// cannot represent write-without-read pages (`protection_to_page` returns
++/// `None`) and rejects the change — a fail-closed deviation recorded as
++/// GAPS-005. `Execute` maps to `EXECUTE` alone, matching the source's
++/// `PAGE_EXECUTE` for execute-without-read sections.
++fn protection_flags(protection: SectionProtection) -> Protection {
++    match protection {
++        SectionProtection::ExecuteReadWrite => {
++            Protection::READ | Protection::WRITE | Protection::EXECUTE
++        }
++        SectionProtection::ExecuteRead => Protection::READ | Protection::EXECUTE,
++        SectionProtection::Execute => Protection::EXECUTE,
++        SectionProtection::ReadWrite => Protection::READ | Protection::WRITE,
++        SectionProtection::ReadOnly => Protection::READ,
++        SectionProtection::WriteCopy => Protection::WRITE,
++        SectionProtection::NoAccess => Protection::empty(),
++    }
++}
++
++/// The source's `manual_map::mapping_exists`: walk `VirtualQueryEx` regions
++/// for an earlier map of the same image.
++pub(crate) mod mapping_exists {
++    use memdiver_inject_sys::{InjectorHandle, virtual_query};
++
++    use super::*;
++
++    pub(crate) fn run(process: &Process, dll: &Path) -> Result<bool, InjectError> {
++        let handle =
++            InjectorHandle::open(process.pid()).map_err(|error| InjectError::Platform {
++                code: error.code,
++                os_code: error.os_code,
++            })?;
++        scan(process, &handle, dll)
++    }
++
++    fn scan(process: &Process, handle: &InjectorHandle, dll: &Path) -> Result<bool, InjectError> {
++        let file = std::fs::read(dll).map_err(|source| InjectError::Io {
++            path: dll.to_path_buf(),
++            source,
++        })?;
++        let expected = ImageInfo::parse(&file)
++            .map_err(|error| InjectError::rejected("manual_pe", error.to_string()))?;
++        let header_len = (expected.size_of_headers as usize).min(file.len());
++        // The source scans 0x10000..0x8000_0000 (its PE32 world). On x64
++        // targets the scan is extended to the Windows x64 user-mode limit
++        // 0x0000_8000_0000_0000 (where the last real region ends the loop);
++        // recorded in the parity list as an additive widening.
++        let ceiling = if is_bits64(process)? {
++            0x0000_8000_0000_0000_u64
++        } else {
++            0x8000_0000_u64
++        };
++        let mut address = 0x10000_u64;
++        while address < ceiling {
++            let region = match virtual_query(handle, address) {
++                Ok(Some(region)) => region,
++                Ok(None) => {
++                    // The source treats "no such region" as "skip 64 KiB".
++                    address = address.saturating_add(0x10000);
++                    continue;
++                }
++                Err(error) => {
++                    // Not an ordinary gap: on x64 the skip loop would run
++                    // across an unbounded address space while the target is
++                    // gone. Terminal, with the OS code kept.
++                    return Err(InjectError::Platform {
++                        code: "manual_scan",
++                        os_code: error.os_code,
++                    });
++                }
++            };
++            let base = region.base;
++            let next = base
++                .checked_add(region.size.max(1))
++                .ok_or_else(|| InjectError::rejected("manual_scan", "virtual address overflow"))?;
++            if region.committed
++                && region.private
++                && region.allocation_base == region.base
++                && read_remote_bytes(process, base, header_len).is_some_and(|header| {
++                    let Ok(candidate) = ImageInfo::parse(&header) else {
++                        return false;
++                    };
++                    headers_match(&expected, &candidate)
++                        && first_section_matches(&expected, &file, process, Address::new(base))
++                            .unwrap_or(false)
++                })
++            {
++                return Ok(true);
++            }
++            if next <= address {
++                return Err(InjectError::rejected(
++                    "manual_scan",
++                    "virtual query did not advance",
++                ));
++            }
++            address = next;
++        }
++        Ok(false)
++    }
++
++    /// The source's `read_remote` in this scan: any failure is a non-match.
++    fn read_remote_bytes(process: &Process, address: u64, length: usize) -> Option<Vec<u8>> {
++        let mut bytes = vec![0_u8; length];
++        process.read(Address::new(address), &mut bytes).ok()?;
++        Some(bytes)
++    }
++
++    /// The source's five-field identity check.
++    fn headers_match(expected: &ImageInfo, candidate: &ImageInfo) -> bool {
++        candidate.timestamp == expected.timestamp
++            && candidate.size_of_image == expected.size_of_image
++            && candidate.entry_point_rva == expected.entry_point_rva
++            && candidate.image_base == expected.image_base
++            && candidate.machine == expected.machine
++    }
++
++    /// The source's first-section check: `raw_size >= 16` and the first 16
++    /// raw bytes equal the live bytes at `base + virtual_address`.
++    fn first_section_matches(
++        expected: &ImageInfo,
++        file: &[u8],
++        process: &Process,
++        base: Address,
++    ) -> Option<bool> {
++        let section = expected.sections.first()?;
++        if section.size_of_raw_data < 16 {
++            return Some(false);
++        }
++        let raw = section.raw_bytes(file)?;
++        if raw.len() < 16 {
++            return Some(false);
++        }
++        let mut live = [0_u8; 16];
++        let at = Address::new(base.get() + u64::from(section.virtual_address));
++        process.read(at, &mut live).ok()?;
++        Some(live == raw[..16])
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++        use crate::test_image::{self, ImageSpec};
++
++        fn dll_file() -> Vec<u8> {
++            ImageSpec {
++                writes: vec![(0x96, 0x2000_u16.to_le_bytes().to_vec())],
++                ..ImageSpec::default()
++            }
++            .build()
++        }
++
++        #[test]
++        fn headers_match_compares_the_five_identity_fields() {
++            let file = dll_file();
++            let expected = ImageInfo::parse(&file).expect("expected");
++            let candidate = ImageInfo::parse(&file).expect("candidate");
++            assert!(headers_match(&expected, &candidate));
++            let mut other = candidate.clone();
++            other.timestamp ^= 1;
++            assert!(!headers_match(&expected, &other));
++            let mut other = ImageInfo::parse(&file).expect("candidate");
++            other.image_base ^= 1;
++            assert!(!headers_match(&expected, &other));
++        }
++
++        #[test]
++        fn first_section_short_raw_data_is_not_a_match() {
++            let file = dll_file();
++            let mut image = ImageInfo::parse(&file).expect("image");
++            image.sections[0].size_of_raw_data = 2;
++            let process = Process::open(std::process::id()).expect("own process");
++            // The raw-size guard fires before any remote read; the read path
++            // itself is covered by the I4 mapping-scan tests.
++            assert_eq!(
++                first_section_matches(&image, &file, &process, Address::NULL),
++                Some(false)
++            );
++            let _ = test_image::RDATA_RVA;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn protection_mapping_matches_the_source_table() {
++        assert_eq!(
++            protection_flags(SectionProtection::ExecuteReadWrite),
++            Protection::READ | Protection::WRITE | Protection::EXECUTE
++        );
++        assert_eq!(
++            protection_flags(SectionProtection::Execute),
++            Protection::EXECUTE
++        );
++        assert_eq!(
++            protection_flags(SectionProtection::WriteCopy),
++            Protection::WRITE
++        );
++        assert_eq!(
++            protection_flags(SectionProtection::NoAccess),
++            Protection::empty()
++        );
++    }
++
++    #[test]
++    fn context_layout_uses_the_right_slot_width() {
++        let x86 = build_context(false, 1, 2, 3, 4, 5, 6).expect("x86");
++        assert_eq!(x86.len(), 28);
++        assert_eq!(&x86[0..4], &1_u32.to_le_bytes());
++        assert_eq!(&x86[16..20], &0_u32.to_le_bytes());
++        let x64 = build_context(true, 1, 2, 3, 4, 5, 6).expect("x64");
++        assert_eq!(x64.len(), 56);
++        assert_eq!(&x64[32..40], &0_u64.to_le_bytes());
++    }
++
++    #[test]
++    fn stub_path_overflow_is_rejected_before_any_write() {
++        // The path sits at stub + 0x100 in a 0x1000 allocation: exactly
++        // 0xF00 bytes fit, one byte more does not.
++        assert!(stub_path_fits(0x1000_0000, 0x1000_0100, 0x0f00));
++        assert!(!stub_path_fits(0x1000_0000, 0x1000_0100, 0x0f01));
++        assert!(!stub_path_fits(0, u64::MAX - 4, 16));
++    }
++
++    #[test]
++    fn machine_classification_covers_supported_unknown_and_malformed_headers() {
++        let mut dos = [0_u8; 0x40];
++        dos[..2].copy_from_slice(b"MZ");
++        dos[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
++        let pe_i386 = [b'P', b'E', 0, 0, 0x4c, 0x01];
++        let pe_amd64 = [b'P', b'E', 0, 0, 0x64, 0x86];
++        let pe_arm64 = [b'P', b'E', 0, 0, 0x64, 0xaa];
++        assert_eq!(classify_pe_machine(&dos, &pe_i386), Some(MachineKind::I386));
++        assert_eq!(
++            classify_pe_machine(&dos, &pe_amd64),
++            Some(MachineKind::Amd64)
++        );
++        assert_eq!(
++            classify_pe_machine(&dos, &pe_arm64),
++            Some(MachineKind::Other(0xaa64))
++        );
++        // Malformed headers classify as None (fail closed upstream).
++        let mut bad_dos = dos;
++        bad_dos[..2].copy_from_slice(b"XX");
++        assert_eq!(classify_pe_machine(&bad_dos, &pe_i386), None);
++        assert_eq!(
++            classify_pe_machine(&dos, &[b'X', b'X', 0, 0, 0x4c, 0x01]),
++            None
++        );
++        assert_eq!(classify_pe_machine(&dos[..2], &pe_i386), None);
++    }
++
++    #[test]
++    fn context_narrowing_rejects_values_outside_the_32_bit_range() {
++        let error =
++            build_context(false, u64::from(u32::MAX) + 1, 2, 3, 4, 5, 6).expect_err("narrowing");
++        assert_eq!(error.code(), "manual_entry");
++    }
++}
+diff --git a/memdiver-inject/src/imports.rs b/memdiver-inject/src/imports.rs
+new file mode 100644
+index 0000000..2fbbf7a
+--- /dev/null
++++ b/memdiver-inject/src/imports.rs
+@@ -0,0 +1,342 @@
++//! Import resolution (the source's `ImportResolver`).
++//!
++//! The source's strategy is preserved exactly: load each dependency in the
++//! target first, load it locally in the injector, resolve exports locally and
++//! verify each resolved procedure against the module loaded at the same base
++//! in the target ("modules must be loaded at the same base locally and
++//! remotely") before writing its address into the IAT. Windows only (the
++//! local-load pipeline needs a Windows loader).
++
++use std::ffi::CString;
++
++use memdiver::{Module, Process};
++use memdiver_inject_sys as sys;
++
++use crate::error::InjectError;
++use crate::inject::{RemoteCall, remote_load_library, same_file, same_file_identity};
++use crate::mapping::{ImportDescriptor, ImportKind, ImportTable, MappedImage};
++
++/// Resolves the imports of a mapped image (the source's `ImportResolver`).
++pub(crate) struct ImportResolver<'a> {
++    process: &'a Process,
++    load_library: u64,
++    executor: &'a mut dyn RemoteCall,
++    remote_modules: Vec<Module>,
++    verified: Vec<(Vec<u16>, u64)>,
++}
++
++impl<'a> ImportResolver<'a> {
++    pub(crate) fn new(
++        process: &'a Process,
++        load_library: u64,
++        executor: &'a mut dyn RemoteCall,
++    ) -> Self {
++        Self {
++            process,
++            load_library,
++            executor,
++            remote_modules: Vec::new(),
++            verified: Vec::new(),
++        }
++    }
++
++    /// Resolves every import of `image` and patches its IAT slots (the
++    /// source's `resolve`, same per-descriptor order: read the descriptor,
++    /// load the dependency in the target, refresh the module list, walk the
++    /// thunk table, resolve and write each entry). Errors preserve the
++    /// source's messages and carry the `manual_import` code; wrapped
++    /// failures keep the inner cause in the source chain and compose with
++    /// the source's message-only text (its `report.message`).
++    pub(crate) fn resolve(&mut self, image: &mut MappedImage) -> Result<(), InjectError> {
++        let mut table = ImportTable::new(image)
++            .map_err(|error| InjectError::rejected("manual_import", error.to_string()))?;
++        while let Some(descriptor) = table
++            .next_descriptor(image)
++            .map_err(|error| InjectError::rejected("manual_import", error.to_string()))?
++        {
++            let local = self.load_dependency(&descriptor)?;
++            let plan = descriptor
++                .plan(image)
++                .map_err(|error| InjectError::rejected("manual_import", error.to_string()))?;
++            for entry in &plan.entries {
++                let address = match &entry.kind {
++                    ImportKind::Ordinal(ordinal) => sys::get_proc_address_ordinal(local, *ordinal)
++                        .map_err(|error| {
++                            InjectError::rejected_with_source(
++                                "manual_import",
++                                error.message().to_owned(),
++                                error,
++                            )
++                        })?,
++                    ImportKind::Named(name) => {
++                        let name = CString::new(name.as_str()).map_err(|_| {
++                            InjectError::rejected("manual_import", "import name contains NUL")
++                        })?;
++                        sys::get_proc_address_name(local, &name).map_err(|error| {
++                            InjectError::rejected_with_source(
++                                "manual_import",
++                                error.message().to_owned(),
++                                error,
++                            )
++                        })?
++                    }
++                };
++                let value = self
++                    .verify_procedure(address)
++                    .map_err(|error| error.into_inject("manual_import"))?;
++                image
++                    .write_iat_slot(entry.iat_offset, value)
++                    .map_err(|error| InjectError::rejected("manual_import", error.to_string()))?;
++            }
++        }
++        Ok(())
++    }
++
++    /// The source's per-dependency step: load the dependency in the target,
++    /// load it locally (the import-resolution strategy runs each dependency's
++    /// `DllMain` in the injector process), refresh the module list, and
++    /// return the local module. The source's `load dependency ...` and
++    /// `refresh modules:` messages are preserved and the inner cause is kept.
++    fn load_dependency(
++        &mut self,
++        descriptor: &ImportDescriptor,
++    ) -> Result<sys::LocalModule, InjectError> {
++        let dll = &descriptor.dll;
++        let path_wide: Vec<u16> = dll.encode_utf16().collect();
++        remote_load_library(
++            self.process,
++            self.executor,
++            self.load_library,
++            &path_wide,
++            true,
++        )
++        .map_err(|error| {
++            let reason = format!("load dependency {dll}: {}", error.message_text());
++            InjectError::rejected_with_source("manual_import", reason, error)
++        })?;
++        let local = load_local(dll).map_err(|error| {
++            InjectError::rejected_with_source("manual_import", error.message().to_owned(), error)
++        })?;
++        self.remote_modules = self.process.modules().map_err(|source| {
++            let reason = format!("refresh modules: {source}");
++            InjectError::rejected_with_source("manual_import", reason, source)
++        })?;
++        Ok(local)
++    }
++
++    /// Resolves a named export against the injector's own `kernel32` (the
++    /// source's `resolve_named(kernel, ...)` for `TlsAlloc`, wrapped with the
++    /// `manual_tls` code by this method as the source's caller did). Full-width
++    /// for the PE32+ context slots; loader failures keep their OS codes.
++    pub(crate) fn resolve_named(&mut self, name: &CString) -> Result<u64, InjectError> {
++        let kernel = load_local("kernel32.dll").map_err(|error| {
++            InjectError::rejected_with_source("manual_tls", error.message().to_owned(), error)
++        })?;
++        let address = sys::get_proc_address_name(kernel, name).map_err(|error| {
++            InjectError::rejected_with_source("manual_tls", error.message().to_owned(), error)
++        })?;
++        self.verify_procedure(address)
++            .map_err(|error| error.into_inject("manual_tls"))
++    }
++
++    /// The source's `verify_procedure`: identify the local module of the
++    /// resolved address, match it against the same module in the target and
++    /// require the address to lie inside the remote module. Full-width
++    /// comparisons on x64 (never truncated — the i386 truncation could
++    /// falsely equate different bases). Identity is decided on the native
++    /// wide paths, never on lossy display strings; sys failures keep their
++    /// Win32 codes and typed causes.
++    fn verify_procedure(&mut self, address: usize) -> Result<u64, VerifyError> {
++        use std::os::windows::ffi::OsStrExt;
++
++        let module = sys::module_from_address(address).map_err(VerifyError::Sys)?;
++        let path = sys::module_file_name(module).map_err(VerifyError::Sys)?;
++        let display = String::from_utf16_lossy(&path);
++        let local_base = module.raw() as u64;
++        if let Some((_, known_base)) = self
++            .verified
++            .iter()
++            .find(|(known, _)| same_file(known, &path))
++        {
++            // The cache key is file identity, not raw bytes, and the
++            // refreshed snapshot must still show this file at this base (the
++            // base may have been reused by a different module).
++            if *known_base != local_base
++                || !entry_still_matches(&self.remote_modules, local_base, &path)
++            {
++                return Err(VerifyError::Message(
++                    "an import module changed base during resolution".to_owned(),
++                ));
++            }
++        } else {
++            let remote = self
++                .remote_modules
++                .iter()
++                .find(|candidate| {
++                    let module_wide: Vec<u16> =
++                        candidate.path().as_os_str().encode_wide().collect();
++                    same_file(&module_wide, &path)
++                })
++                .ok_or_else(|| {
++                    VerifyError::Message(format!("remote import module {display:?} was not found"))
++                })?;
++            if remote.base().get() != local_base {
++                return Err(VerifyError::Message(format!(
++                    "local/remote base mismatch for {display:?}: {local_base:#x} != {:#x}",
++                    remote.base().get()
++                )));
++            }
++            self.verified.push((path.clone(), remote.base().get()));
++        }
++        let remote = self
++            .remote_modules
++            .iter()
++            .find(|candidate| candidate.base().get() == local_base)
++            .ok_or_else(|| VerifyError::Message("remote import base disappeared".to_owned()))?;
++        let offset = (address as u64).checked_sub(local_base).ok_or_else(|| {
++            VerifyError::Message("resolved import precedes its module".to_owned())
++        })?;
++        if offset >= remote.size() {
++            return Err(VerifyError::Message(
++                "resolved import is outside the remote module".to_owned(),
++            ));
++        }
++        Ok(address as u64)
++    }
++}
++
++/// Whether the current module snapshot still shows `path`'s file at
++/// `local_base` (a cached entry must survive refreshes by identity, not
++/// just by base and size).
++fn entry_still_matches(snapshot: &[Module], local_base: u64, path: &[u16]) -> bool {
++    use std::os::windows::ffi::OsStrExt;
++
++    // Execution boundary: identity only (a case-only lexical match can name
++    // a different file in a case-sensitive directory).
++    snapshot.iter().any(|module| {
++        module.base().get() == local_base && {
++            let module_wide: Vec<u16> = module.path().as_os_str().encode_wide().collect();
++            same_file_identity(&module_wide, path)
++        }
++    })
++}
++
++/// A `verify_procedure` failure: the source's message-only rejections, or a
++/// sys failure whose Win32 code and typed cause are kept (composite
++/// failures keep both causes).
++enum VerifyError {
++    /// The source's plain-string rejection.
++    Message(String),
++    /// A local-loader/verification call with its OS code and cause.
++    Sys(sys::SysError),
++}
++
++impl VerifyError {
++    fn into_inject(self, code: &'static str) -> InjectError {
++        match self {
++            Self::Message(reason) => InjectError::rejected(code, reason),
++            Self::Sys(error) => {
++                InjectError::rejected_with_source(code, error.message().to_owned(), error)
++            }
++        }
++    }
++}
++
++/// The source's `load_local` (references are kept so resolved exports remain
++/// valid).
++///
++/// Trust boundary (DL-008): `name` comes from the input PE and resolves
++/// through the standard loader search order, and loading it runs the
++/// dependency's `DllMain` in the injector process. The [`crate::TrustedDll`]
++/// declaration is not validation: the caller must control the dependency
++/// resolution context (the files and search order the loader will see)
++/// before enabling in-process loads.
++fn load_local(name: &str) -> Result<sys::LocalModule, sys::SysError> {
++    sys::load_library_local(&sys::wide(name))
++}
++
++#[cfg(test)]
++mod tests {
++    use std::os::windows::ffi::OsStrExt;
++
++    use super::*;
++
++    fn own_modules() -> Vec<Module> {
++        Process::open(std::process::id())
++            .expect("own process")
++            .modules()
++            .expect("modules")
++    }
++
++    fn module_path(modules: &[Module], name: &str) -> Vec<u16> {
++        modules
++            .iter()
++            .find(|module| {
++                module
++                    .path()
++                    .file_name()
++                    .map(|file| file.to_string_lossy().eq_ignore_ascii_case(name))
++                    .unwrap_or(false)
++            })
++            .expect("module")
++            .path()
++            .as_os_str()
++            .encode_wide()
++            .collect()
++    }
++
++    #[test]
++    fn same_file_accepts_two_names_for_one_file() {
++        let dir = std::env::current_dir().expect("cwd");
++        let plain = dir.join("alias_probe_file");
++        let other = dir.join("alias_probe_other");
++        std::fs::write(&plain, b"x").expect("write");
++        std::fs::write(&other, b"y").expect("write");
++        let plain_wide: Vec<u16> = plain.as_os_str().encode_wide().collect();
++        let alias = dir.join(".").join("alias_probe_file");
++        let alias_wide: Vec<u16> = alias.as_os_str().encode_wide().collect();
++        let other_wide: Vec<u16> = other.as_os_str().encode_wide().collect();
++        // The alias normalises differently but is the same file: only the
++        // handle-identity fallback can match it.
++        assert_ne!(
++            sys::normalize_wide(&plain_wide),
++            sys::normalize_wide(&alias_wide)
++        );
++        assert!(
++            same_file(&plain_wide, &alias_wide),
++            "two names for one file must match by identity"
++        );
++        assert!(!same_file(&plain_wide, &other_wide));
++        std::fs::remove_file(&plain).ok();
++        std::fs::remove_file(&other).ok();
++    }
++
++    #[test]
++    fn entry_still_matches_rejects_a_reused_base() {
++        let modules = own_modules();
++        let k32 = module_path(&modules, "kernel32.dll");
++        let k32_base = modules
++            .iter()
++            .find(|module| {
++                module
++                    .path()
++                    .file_name()
++                    .map(|file| file.to_string_lossy().eq_ignore_ascii_case("kernel32.dll"))
++                    .unwrap_or(false)
++            })
++            .expect("kernel32 module")
++            .base()
++            .get();
++        // Positive: the real module at its own base with its own path.
++        assert!(entry_still_matches(&modules, k32_base, &k32));
++        // Negative: kernel32's base claimed by ntdll's path (the replaced
++        // entry case after a module-list refresh).
++        let ntdll = module_path(&modules, "ntdll.dll");
++        assert!(!entry_still_matches(&modules, k32_base, &ntdll));
++    }
++
++    #[test]
++    fn load_local_rejects_unterminated_names() {
++        assert!(sys::load_library_local(&[]).is_err());
++    }
++}
+diff --git a/memdiver-inject/src/inject.rs b/memdiver-inject/src/inject.rs
+new file mode 100644
+index 0000000..5179620
+--- /dev/null
++++ b/memdiver-inject/src/inject.rs
+@@ -0,0 +1,701 @@
++//! Injection orchestration (the source's `win.rs` + `manual_map.rs` remote
++//! half), on top of memdiver memory and `memdiver-inject-sys` thread control.
++//!
++//! Pre-check order, cleanup discipline (`keep`-on-ambiguity), stage codes and
++//! failure messages follow the source exactly (`reports/inj-i1-design/parity.md`
++//! sections 2 and 4.5). The mechanism flows run only when compiled for
++//! Windows; other hosts get `Unsupported` before touching anything.
++
++use std::path::Path;
++
++#[cfg(windows)]
++use memdiver::PointerWidth;
++use memdiver::Process;
++
++#[cfg(windows)]
++use crate::error::ExecutionError;
++use crate::error::InjectError;
++use crate::options::{Execution, InjectOptions, Method};
++
++/// Successful injection outcome (the source's `Report` success shape).
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct InjectReport {
++    /// The target process id.
++    pub target_pid: u32,
++    /// The remote module base for `Injected`, `None` for `AlreadyLoaded`
++    /// (the shim renders JSON `null` like the source's `Report::module`).
++    pub module: Option<u64>,
++    /// What happened.
++    pub status: InjectStatus,
++}
++
++/// The outcome status (the source's `status` field values).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[non_exhaustive]
++pub enum InjectStatus {
++    /// The DLL became resident (`injected`).
++    Injected {
++        /// The method that loaded it.
++        method: Method,
++        /// The execution method that ran it.
++        execution: Execution,
++    },
++    /// The DLL was already loaded (`already_loaded`).
++    AlreadyLoaded,
++}
++
++/// A DLL the caller explicitly declares trusted code for BOTH processes.
++///
++/// Injection executes the DLL inside the target process. Manual-map
++/// resolution additionally loads every dependency of the DLL into the
++/// **injector's own process** with `LoadLibraryW` (the source's
++/// import-resolution strategy), which runs each dependency's `DllMain`
++/// native code in the caller's address space. `unsafe fn` cannot express
++/// this in a `#![forbid(unsafe_code)]` crate, so [`Injector::inject`] takes
++/// this marker.
++///
++/// The declaration is NOT validation: the crate never inspects what the DLL
++/// or its dependencies do, and dependency names come from the input PE and
++/// resolve through the standard loader search order. Constructing this type
++/// affirms two things: (1) the DLL and every dependency it may load are
++/// trusted code in both processes, and (2) the caller controls the
++/// dependency-resolution context (the files and search order the loader will
++/// see) before enabling in-process loads. Do not construct it for DLLs whose
++/// dependency closure you do not control.
++#[derive(Clone, Copy, Debug)]
++pub struct TrustedDll<'a> {
++    path: &'a Path,
++}
++
++impl<'a> TrustedDll<'a> {
++    /// Declares `path` trusted code for the injector and the target process.
++    #[must_use]
++    pub const fn trusted(path: &'a Path) -> Self {
++        Self { path }
++    }
++
++    /// The declared path.
++    #[must_use]
++    pub const fn path(&self) -> &'a Path {
++        self.path
++    }
++}
++
++/// A pinned target process for injection.
++#[derive(Debug)]
++pub struct Injector {
++    process: Process,
++}
++
++impl Injector {
++    /// Opens the target process (writable `memdiver::Process`).
++    ///
++    /// # Errors
++    ///
++    /// Returns `open_process` when the process cannot be opened.
++    pub fn open(pid: u32) -> Result<Self, InjectError> {
++        let process =
++            Process::open(pid).map_err(|source| InjectError::memory("open_process", source))?;
++        Ok(Self { process })
++    }
++
++    /// Adopts an existing writable `memdiver::Process`.
++    ///
++    /// # Errors
++    ///
++    /// Rejects read-only handles before any OS call.
++    pub fn new(process: Process) -> Result<Self, InjectError> {
++        if !process.is_writable() {
++            return Err(InjectError::rejected(
++                "open_process",
++                "the process handle is read-only; reopen it with memdiver::Process::open",
++            ));
++        }
++        Ok(Self { process })
++    }
++
++    /// The underlying memory handle.
++    #[must_use]
++    pub fn process(&self) -> &Process {
++        &self.process
++    }
++
++    /// Injects `dll` into the target (the source's `inject_inner` order:
++    /// module scan, `mapping_exists`, method dispatch).
++    ///
++    /// The [`TrustedDll`] marker requires the caller's explicit trust
++    /// declaration for the boundary: the DLL runs in the target, and
++    /// manual-map resolution runs every dependency's `DllMain` in this
++    /// process. The declaration is not validation (see [`TrustedDll`]).
++    ///
++    /// # Errors
++    ///
++    /// Every rejection and failure of the source (parity sections 2-4).
++    /// On non-Windows hosts returns `Unsupported` without touching anything.
++    pub fn inject(
++        &self,
++        dll: TrustedDll<'_>,
++        method: Method,
++        execution: Execution,
++        options: &InjectOptions,
++    ) -> Result<InjectReport, InjectError> {
++        #[cfg(windows)]
++        {
++            self.inject_windows(dll.path(), method, execution, options)
++        }
++        #[cfg(not(windows))]
++        {
++            let _ = (dll, method, execution, options);
++            Err(InjectError::Unsupported {
++                operation: "inject",
++                reason: "DLL injection requires a Windows target",
++            })
++        }
++    }
++
++    /// Whether a module that is the same file as `dll` is loaded (the
++    /// source's `already_loaded` check).
++    ///
++    /// # Errors
++    ///
++    /// Returns `module_snapshot` when the module list cannot be read, or
++    /// `Unsupported` on non-Windows hosts.
++    pub fn is_loaded(&self, dll: &Path) -> Result<bool, InjectError> {
++        #[cfg(windows)]
++        {
++            use std::os::windows::ffi::OsStrExt;
++
++            let modules = self
++                .process
++                .modules()
++                .map_err(|source| InjectError::memory("module_snapshot", source))?;
++            let requested: Vec<u16> = dll.as_os_str().encode_wide().collect();
++            Ok(modules.iter().any(|module| {
++                let module_wide: Vec<u16> = module.path().as_os_str().encode_wide().collect();
++                same_file(&module_wide, &requested)
++            }))
++        }
++        #[cfg(not(windows))]
++        {
++            let _ = dll;
++            Err(InjectError::Unsupported {
++                operation: "is_loaded",
++                reason: "module file identity requires a Windows target",
++            })
++        }
++    }
++
++    /// Whether an earlier manual map of this image is present (the source's
++    /// `manual_map::mapping_exists`).
++    ///
++    /// # Errors
++    ///
++    /// File/parse errors of `dll`, `module_snapshot` on enumeration failure,
++    /// or `Unsupported` on non-Windows hosts.
++    pub fn mapping_exists(&self, dll: &Path) -> Result<bool, InjectError> {
++        #[cfg(windows)]
++        {
++            crate::flow::mapping_exists::run(self.process(), dll)
++        }
++        #[cfg(not(windows))]
++        {
++            let _ = dll;
++            Err(InjectError::Unsupported {
++                operation: "mapping_exists",
++                reason: "the mapping scan requires a Windows target",
++            })
++        }
++    }
++}
++
++/// The target's pointer width as a boolean (memdiver's probe is fallible;
++/// failures surface as `process_width` instead of panicking).
++#[cfg(windows)]
++pub(crate) fn is_bits64(process: &Process) -> Result<bool, InjectError> {
++    process
++        .pointer_width()
++        .map(|width| width == PointerWidth::Bits64)
++        .map_err(|source| InjectError::memory("process_width", source))
++}
++
++/// Normalised-path comparison (the source's `same_path`).
++#[must_use]
++pub fn same_path(left: &str, right: &str) -> bool {
++    memdiver_inject_sys::normalize_path(left) == memdiver_inject_sys::normalize_path(right)
++}
++
++/// File comparison (the source's `same_file`): normalised native wide paths
++/// first, then `GetFileInformationByHandle` identity. Lossy display strings
++/// are never evidence of identity — distinct native paths can collapse in
++/// them.
++#[cfg(windows)]
++pub(crate) fn same_file(left: &[u16], right: &[u16]) -> bool {
++    if memdiver_inject_sys::normalize_wide(left) == memdiver_inject_sys::normalize_wide(right) {
++        return true;
++    }
++    let (Ok(left), Ok(right)) = (file_identity_of(left), file_identity_of(right)) else {
++        return false;
++    };
++    left == right
++}
++
++#[cfg(windows)]
++fn file_identity_of(
++    path: &[u16],
++) -> Result<memdiver_inject_sys::FileIdentity, memdiver_inject_sys::SysError> {
++    memdiver_inject_sys::file_identity(path)
++}
++
++/// File identity only, with no lexical shortcut: the execution-boundary
++/// check (`establish_remote_entry`, the refreshed import cache). Normalised
++/// equality is not proof of identity — in a case-sensitive directory two
++/// distinct files can differ only by case.
++#[cfg(windows)]
++pub(crate) fn same_file_identity(left: &[u16], right: &[u16]) -> bool {
++    let (Ok(left), Ok(right)) = (file_identity_of(left), file_identity_of(right)) else {
++        return false;
++    };
++    left == right
++}
++
++/// The final path component of normalised wide units (the dependency
++/// bare-name fallback).
++#[cfg(windows)]
++fn wide_basename(units: &[u16]) -> Vec<u16> {
++    let normalized = memdiver_inject_sys::normalize_wide(units);
++    normalized
++        .iter()
++        .rposition(|unit| *unit == b'\\' as u16)
++        .map_or_else(|| normalized.clone(), |at| normalized[at + 1..].to_vec())
++}
++
++#[cfg(windows)]
++pub(crate) trait RemoteCall {
++    /// Runs one remote call `start(argument)` and returns its u32 exit code
++    /// (the source's `RemoteCall` trait). Full-width addresses on x64; the
++    /// DWORD truncation applies only to the returned exit code.
++    fn call(&mut self, start: u64, argument: u64) -> Result<u32, memdiver_inject_sys::CallFailure>;
++}
++
++#[cfg(windows)]
++pub(crate) struct RemoteExecutor<'p> {
++    handle: memdiver_inject_sys::InjectorHandle,
++    process: &'p Process,
++    pid: u32,
++    method: Execution,
++    timeout_ms: u32,
++}
++
++#[cfg(windows)]
++impl<'p> RemoteExecutor<'p> {
++    pub(crate) fn new(
++        process: &'p Process,
++        pid: u32,
++        method: Execution,
++        timeout_ms: u32,
++    ) -> Result<Self, InjectError> {
++        let handle = memdiver_inject_sys::InjectorHandle::open(pid).map_err(|error| {
++            InjectError::Platform {
++                code: error.code,
++                os_code: error.os_code,
++            }
++        })?;
++        Ok(Self {
++            handle,
++            process,
++            pid,
++            method,
++            timeout_ms,
++        })
++    }
++
++    pub(crate) fn handle(&self) -> &memdiver_inject_sys::InjectorHandle {
++        &self.handle
++    }
++}
++
++#[cfg(windows)]
++impl RemoteCall for RemoteExecutor<'_> {
++    fn call(&mut self, start: u64, argument: u64) -> Result<u32, memdiver_inject_sys::CallFailure> {
++        match self.method {
++            Execution::RemoteThread => self.handle.remote_thread(start, argument, self.timeout_ms),
++            Execution::HijackThread => {
++                self.handle
++                    .hijack_thread(self.process, self.pid, start, argument, self.timeout_ms)
++            }
++        }
++    }
++}
++
++/// A remote allocation that can be deliberately kept (the source's
++/// `RemoteAllocation`/`ExecutionAllocation` guards): dropping frees it,
++/// `keep` leaks it on purpose when a remote thread may still be executing.
++#[cfg(windows)]
++pub(crate) struct KeepableAllocation<'p>(memdiver_inject_sys::KeepableAllocation<'p>);
++
++#[cfg(windows)]
++impl<'p> KeepableAllocation<'p> {
++    pub(crate) fn new(allocation: memdiver::Allocation<'p>) -> Self {
++        Self(memdiver_inject_sys::KeepableAllocation::new(allocation))
++    }
++
++    pub(crate) fn base(&self) -> memdiver::Address {
++        self.0.base()
++    }
++
++    pub(crate) fn keep(&mut self) {
++        self.0.keep();
++    }
++}
++
++/// The source's `remote_load_library`: writes the path into the target, runs
++/// `LoadLibraryW` through the executor and frees the path. On x64 the module
++/// base comes from the module lookup (the exit-code DWORD is truncated; the
++/// verified lookup is authoritative — design section 3).
++#[cfg(windows)]
++pub(crate) fn remote_load_library(
++    process: &Process,
++    executor: &mut dyn RemoteCall,
++    load_library: u64,
++    path_wide: &[u16],
++    dependency: bool,
++) -> Result<u64, InjectError> {
++    use memdiver::Protection;
++
++    // The loader receives exactly the declared units; an embedded NUL would
++    // silently truncate the path it sees (additive fail-closed rejection).
++    if path_wide.contains(&0) {
++        return Err(InjectError::rejected(
++            "path_invalid",
++            "the DLL path contains an embedded NUL",
++        ));
++    }
++    let mut remote_path: Vec<u16> = path_wide.to_vec();
++    remote_path.push(0);
++    let byte_len = remote_path
++        .len()
++        .checked_mul(size_of::<u16>())
++        .ok_or_else(|| InjectError::rejected("path_too_long", "the DLL path size overflowed"))?;
++    let expected: Vec<u8> = remote_path
++        .iter()
++        .flat_map(|unit| unit.to_le_bytes())
++        .collect();
++    let allocation = process
++        .allocate(byte_len, Protection::READ | Protection::WRITE)
++        .map_err(|source| InjectError::memory("remote_alloc", source))?;
++    let mut allocation = KeepableAllocation::new(allocation);
++    let remote = allocation.base();
++    process
++        .write(remote, &expected)
++        .map_err(|source| InjectError::memory("remote_write", source))?;
++    let mut read_back = vec![0_u8; byte_len];
++    // The source reports read failures and mismatches with the same code and
++    // message; the cause stays in the source chain (composite failures keep
++    // both causes).
++    if let Err(source) = process.read(remote, &mut read_back) {
++        return Err(InjectError::rejected_with_source(
++            "remote_write_mismatch",
++            "the remote DLL path did not read back exactly",
++            source,
++        ));
++    }
++    if read_back != expected {
++        return Err(InjectError::rejected(
++            "remote_write_mismatch",
++            "the remote DLL path did not read back exactly",
++        ));
++    }
++    let exit_code = match executor.call(load_library, remote.get()) {
++        Ok(exit_code) => exit_code,
++        Err(failure) => {
++            if !failure.argument_in_use {
++                drop(allocation);
++            } else {
++                allocation.keep();
++            }
++            let message = failure.error.message().to_owned();
++            return Err(InjectError::Execution(ExecutionError::with_source(
++                failure.error.code,
++                message,
++                failure.argument_in_use,
++                failure.argument_in_use,
++                failure.error,
++            )));
++        }
++    };
++    drop(allocation);
++    let bits64 = is_bits64(process)?;
++    // On PE32 the exit code is complete and the source ran no lookup here;
++    // on x64 the lookup is authoritative (dependency loads match bare names).
++    let lookup = if bits64 {
++        find_loaded_module(process, path_wide, dependency)
++    } else {
++        Ok(None)
++    };
++    load_library_outcome(bits64, u64::from(exit_code), lookup)
++}
++
++/// Establishes the target entry-point invariant for a caller-supplied start
++/// address (DL-008): the address must lie inside the same module file, at
++/// the same base, in the target as in the injector (the manual-map stub is
++/// established by construction instead). Fails closed otherwise.
++#[cfg(windows)]
++pub(crate) fn establish_remote_entry(process: &Process, entry: u64) -> Result<(), InjectError> {
++    use std::os::windows::ffi::OsStrExt;
++
++    fn unestablished(where_: &'static str) -> InjectError {
++        InjectError::Unsupported {
++            operation: "inject",
++            reason: where_,
++        }
++    }
++
++    let local = memdiver_inject_sys::module_from_address(entry as usize).map_err(|_| {
++        unestablished("the target entry point could not be established in the injector")
++    })?;
++    let local_path = memdiver_inject_sys::module_file_name(local).map_err(|_| {
++        unestablished("the target entry point could not be established in the injector")
++    })?;
++    let local_base = local.raw() as u64;
++    let modules = process
++        .modules()
++        .map_err(|source| InjectError::memory("module_snapshot", source))?;
++    for module in &modules {
++        let module_wide: Vec<u16> = module.path().as_os_str().encode_wide().collect();
++        let base = module.base().get();
++        if same_file_identity(&module_wide, &local_path)
++            && base == local_base
++            && (base..base + module.size()).contains(&entry)
++        {
++            return Ok(());
++        }
++    }
++    Err(unestablished(
++        "the target entry point could not be established in the target",
++    ))
++}
++
++/// The design section 3 failure matrix, as a pure function so the x64
++/// report behaviour is regression-tested on the host.
++#[cfg(any(windows, test))]
++///
++/// On PE32 the exit code is the complete `HMODULE` (the source's exact
++/// semantics); on x64 the DWORD is truncated, so the verified module lookup
++/// is authoritative and the source's zero-DWORD failure semantics are the
++/// fallback.
++fn load_library_outcome(
++    bits64: bool,
++    exit_code: u64,
++    lookup: Result<Option<u64>, InjectError>,
++) -> Result<u64, InjectError> {
++    if !bits64 {
++        // The source's PE32 semantics: the exit code decides; no lookup ran.
++        let _ = lookup;
++        return if exit_code == 0 {
++            Err(InjectError::rejected(
++                "load_library_failed",
++                "LoadLibraryW returned null; the runtime was not loaded",
++            ))
++        } else {
++            Ok(exit_code)
++        };
++    }
++    match lookup {
++        Ok(Some(base)) => Ok(base),
++        Ok(None) => {
++            if exit_code == 0 {
++                Err(InjectError::rejected(
++                    "load_library_failed",
++                    "LoadLibraryW returned null; the runtime was not loaded",
++                ))
++            } else {
++                Err(InjectError::rejected(
++                    "load_library_failed",
++                    "the loader reported success but the module could not be located",
++                ))
++            }
++        }
++        Err(cause) => {
++            // A failed lookup is indistinguishable from a failed load: the
++            // specified message stays, the lookup cause stays in the chain.
++            let reason = if exit_code == 0 {
++                "LoadLibraryW returned null; the runtime was not loaded"
++            } else {
++                "the loader reported success but the module could not be located"
++            };
++            Err(InjectError::rejected_with_source(
++                "load_library_failed",
++                reason,
++                cause,
++            ))
++        }
++    }
++}
++
++/// Finds the module `path_wide` resolved to in the target (full native path
++/// identity; dependency loads additionally match bare names by file name).
++/// The top-level DLL never falls back to name matching — a same-named file
++/// in another directory must not be reported as verified. Comparisons use
++/// the native wide form, never lossy display strings.
++#[cfg(windows)]
++fn find_loaded_module(
++    process: &Process,
++    path_wide: &[u16],
++    allow_name_fallback: bool,
++) -> Result<Option<u64>, InjectError> {
++    use std::os::windows::ffi::OsStrExt;
++
++    let modules = process
++        .modules()
++        .map_err(|source| InjectError::memory("module_snapshot", source))?;
++    let bare = allow_name_fallback
++        && !path_wide.contains(&u16::from(b'\\'))
++        && !path_wide.contains(&u16::from(b'/'));
++    let requested_name = wide_basename(path_wide);
++    for module in &modules {
++        let module_wide: Vec<u16> = module.path().as_os_str().encode_wide().collect();
++        if same_file(&module_wide, path_wide) {
++            return Ok(Some(module.base().get()));
++        }
++        if bare && wide_basename(&module_wide) == requested_name {
++            return Ok(Some(module.base().get()));
++        }
++    }
++    Ok(None)
++}
++
++/// The module-base formatting of the source's report (`0x%08x` on PE32,
++/// `0x{base:016x}` on PE32+).
++#[must_use]
++pub fn format_module_base(base: u64, bits64: bool) -> String {
++    if bits64 {
++        format!("0x{base:016x}")
++    } else {
++        format!("0x{base:08x}")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn same_path_follows_the_source_rules() {
++        assert!(same_path(r"Z:\Games\WoW/Wow.exe", r"z:\games\wow\wow.exe"));
++        assert!(!same_path(r"Z:\Games\Wow.exe", r"Z:\Games\Wow2.exe"));
++    }
++
++    #[test]
++    fn x64_matrix_lets_the_verified_lookup_win() {
++        // zero DWORD + successful lookup -> Injected with the verified base.
++        assert_eq!(
++            load_library_outcome(true, 0, Ok(Some(0x7ff0_0000_0000))).expect("verified"),
++            0x7ff0_0000_0000
++        );
++        // nonzero DWORD + successful lookup -> verified base, not the DWORD.
++        assert_eq!(
++            load_library_outcome(true, 0x1234, Ok(Some(0x7ff0_0000_0000))).expect("verified"),
++            0x7ff0_0000_0000
++        );
++    }
++
++    #[test]
++    fn x64_matrix_falls_back_to_the_source_semantics() {
++        // zero DWORD + failed lookup -> the preserved message.
++        let error = load_library_outcome(true, 0, Ok(None)).expect_err("zero");
++        assert_eq!(error.code(), "load_library_failed");
++        assert_eq!(
++            error.to_string(),
++            "LoadLibraryW returned null; the runtime was not loaded"
++        );
++        // nonzero DWORD + failed lookup -> the extended message.
++        let error = load_library_outcome(true, 0x1234, Ok(None)).expect_err("not found");
++        assert_eq!(
++            error.to_string(),
++            "the loader reported success but the module could not be located"
++        );
++        // A failed lookup keeps its cause under the specified message, for
++        // both DWORD values.
++        let error = load_library_outcome(
++            true,
++            0,
++            Err(InjectError::rejected(
++                "module_snapshot",
++                "enumeration broke",
++            )),
++        )
++        .expect_err("lookup failed");
++        assert_eq!(error.code(), "load_library_failed");
++        assert_eq!(
++            error.to_string(),
++            "LoadLibraryW returned null; the runtime was not loaded"
++        );
++        assert!(std::error::Error::source(&error).is_some());
++        let error = load_library_outcome(
++            true,
++            0x1234,
++            Err(InjectError::rejected(
++                "module_snapshot",
++                "enumeration broke",
++            )),
++        )
++        .expect_err("lookup failed");
++        assert_eq!(error.code(), "load_library_failed");
++        assert_eq!(
++            error.to_string(),
++            "the loader reported success but the module could not be located"
++        );
++        assert!(std::error::Error::source(&error).is_some());
++    }
++
++    #[test]
++    fn pe32_matrix_keeps_the_source_semantics() {
++        assert_eq!(
++            load_library_outcome(false, 0x1000, Ok(None)).expect("base"),
++            0x1000
++        );
++        let error = load_library_outcome(false, 0, Ok(None)).expect_err("zero");
++        assert_eq!(
++            error.to_string(),
++            "LoadLibraryW returned null; the runtime was not loaded"
++        );
++    }
++
++    #[test]
++    fn module_base_formatting_matches_the_reports() {
++        assert_eq!(format_module_base(0x1234, false), "0x00001234");
++        assert_eq!(format_module_base(0x1234, true), "0x0000000000001234");
++    }
++
++    #[cfg(not(windows))]
++    #[test]
++    fn non_windows_hosts_fail_closed() {
++        let injector = Injector {
++            process: Process::open(std::process::id()).expect("own process"),
++        };
++        let error = injector
++            .inject(
++                TrustedDll::trusted(Path::new("x.dll")),
++                Method::LoadLibrary,
++                Execution::RemoteThread,
++                &InjectOptions::new(),
++            )
++            .expect_err("must reject");
++        assert!(matches!(error, InjectError::Unsupported { .. }));
++        assert!(injector.is_loaded(Path::new("x.dll")).is_err());
++        assert!(injector.mapping_exists(Path::new("x.dll")).is_err());
++    }
++
++    #[test]
++    fn read_only_processes_are_rejected() {
++        let process = Process::open_readonly(std::process::id()).expect("own process");
++        let error = Injector::new(process).expect_err("read-only");
++        assert_eq!(error.code(), "open_process");
++    }
++
++    #[test]
++    fn open_failures_carry_the_open_process_code() {
++        let error = Injector::open(u32::MAX - 1).expect_err("no such process");
++        assert_eq!(error.code(), "open_process");
++    }
++}
+diff --git a/memdiver-inject/src/lib.rs b/memdiver-inject/src/lib.rs
+index b1404a9..8898e18 100644
+--- a/memdiver-inject/src/lib.rs
++++ b/memdiver-inject/src/lib.rs
+@@ -12,28 +12,50 @@
+ //! it. The crate never validates a DLL's behaviour, only its structure. Tests
+ //! run exclusively against fixture processes started by the tests.
+ //!
++//! Manual-map import resolution additionally loads every dependency into the
++//! **injector's own process** with `LoadLibraryW` (the Grimoire strategy),
++//! executing each dependency's `DllMain` in the caller's address space. For
++//! that reason [`Injector::inject`] requires a [`TrustedDll`] declaration:
++//! the DLL and its dependencies must be trusted code in both processes, and
++//! the declaration is not validation — dependency names come from the input
++//! PE and resolve through the standard loader search order, so the caller
++//! must control that resolution context (see [`TrustedDll`]).
++//!
+ //! The stable error codes ([`InjectError::code`]) match the report codes of
+ //! the Grimoire injector this crate replaces; `reports/inj-i1-design/parity.md`
+ //! is the behavioural contract.
+ //!
+ //! # Status
+ //!
+-//! Under construction (extraction work package 3). The pure mapping core and
+-//! the error surface are in place; the injection orchestration and execution
+-//! methods arrive in `inj-i3-windows-mechanism`. The public API is not stable
+-//! yet.
++//! Under construction (extraction work package 3). The pure mapping core, the
++//! error surface, the injection orchestration and both execution methods are
++//! in place; end-to-end Wine tests and release preparation arrive in the
++//! remaining phases. The public API is not stable yet.
++//!
++//! # Platform
++//!
++//! Compiles on every host; the injection flows run only when compiled for
++//! Windows and fail closed as [`InjectError::Unsupported`] elsewhere.
+ 
+ #![forbid(unsafe_code)]
+ 
+ mod entry;
+ mod error;
++#[cfg(windows)]
++mod flow;
++#[cfg(windows)]
++mod imports;
++mod inject;
+ mod mapping;
++mod options;
+ #[cfg(test)]
+ mod test_image;
+ 
+ pub use entry::{build_entry_stub, build_entry_stub_x64};
+-pub use error::{ExecutionError, InjectError};
++pub use error::{BothCauses, ExecutionError, InjectError};
++pub use inject::{InjectReport, InjectStatus, Injector, TrustedDll, format_module_base, same_path};
+ pub use mapping::{
+     ImageInfo, ImportEntry, ImportKind, ImportPlan, MappedImage, MappingError, SectionProtection,
+     TlsInfo, import_plan, section_protection,
+ };
++pub use options::{Execution, InjectOptions, ManualMapOptions, Method};
+diff --git a/memdiver-inject/src/mapping.rs b/memdiver-inject/src/mapping.rs
+index f846180..433007a 100644
+--- a/memdiver-inject/src/mapping.rs
++++ b/memdiver-inject/src/mapping.rs
+@@ -81,7 +81,7 @@ pub struct ImageInfo {
+ }
+ 
+ impl ImageInfo {
+-    fn parse(file: &[u8]) -> Result<Self, MappingError> {
++    pub(crate) fn parse(file: &[u8]) -> Result<Self, MappingError> {
+         let pe = PeImage::parse(file).map_err(|error| MappingError::new(error.to_string()))?;
+         let data_directories = (0..16)
+             .map(|index| {
+@@ -376,6 +376,30 @@ impl MappedImage {
+         Ok(())
+     }
+ 
++    /// Writes a resolved import address into an IAT slot (the source's
++    /// `write_u32(&mut image.bytes, iat, address)`; PE32+ slots are 8 bytes,
++    /// DL-006).
++    #[cfg(windows)]
++    pub(crate) fn write_iat_slot(
++        &mut self,
++        iat_offset: u32,
++        value: u64,
++    ) -> Result<(), MappingError> {
++        let at =
++            usize::try_from(iat_offset).map_err(|_| MappingError::new("IAT offset overflow"))?;
++        if self.pe.is_64_bit() {
++            write_u64(&mut self.bytes, at, value)
++        } else {
++            write_u32(
++                &mut self.bytes,
++                at,
++                u32::try_from(value).map_err(|_| {
++                    MappingError::new("relocated address exceeds the 32-bit image range")
++                })?,
++            )
++        }
++    }
++
+     /// Extracts TLS information (the source's `tls()`), using the 24-byte
+     /// PE32 or 40-byte PE32+ directory form per machine.
+     pub fn tls(&self) -> Result<Option<TlsInfo>, MappingError> {
+@@ -437,30 +461,86 @@ impl MappedImage {
+ /// in the target and verifying procedures) is mechanism work for the
+ /// orchestration layer.
+ pub fn import_plan(image: &MappedImage) -> Result<Vec<ImportPlan>, MappingError> {
+-    let directory = image
+-        .pe
+-        .directory(DIRECTORY_IMPORT)
+-        .ok_or_else(|| MappingError::new("the runtime has no import directory"))?;
+-    let mut descriptor =
+-        usize::try_from(directory.rva).map_err(|_| MappingError::new("import RVA overflow"))?;
+-    let end = descriptor
+-        .checked_add(directory.size as usize)
+-        .ok_or_else(|| MappingError::new("import directory overflow"))?;
+-    if end > image.bytes.len() {
+-        return Err(MappingError::new("import directory is outside the image"));
+-    }
++    let mut table = ImportTable::new(image)?;
+     let mut plans = Vec::new();
+-    loop {
+-        if descriptor + 20 > end {
++    while let Some(descriptor) = table.next_descriptor(image)? {
++        plans.push(descriptor.plan(image)?);
++    }
++    Ok(plans)
++}
++
++/// One import descriptor, read but not yet walked. The source loads the
++/// dependency in the target and refreshes the module list BEFORE walking its
++/// thunk table; keeping the two steps apart preserves that failure order.
++pub(crate) struct ImportDescriptor {
++    /// The dependency's DLL name.
++    pub(crate) dll: String,
++    original: u32,
++    first: u32,
++}
++
++/// A cursor over the import descriptor table (the source's `resolve` walks
++/// one descriptor at a time, interleaving dependency loads with the walk;
++/// the orchestration layer needs that granularity to preserve the source's
++/// failure precedence).
++pub(crate) struct ImportTable {
++    descriptor: usize,
++    end: usize,
++}
++
++impl ImportTable {
++    /// Validates the import directory bounds (the source's entry checks).
++    pub(crate) fn new(image: &MappedImage) -> Result<Self, MappingError> {
++        let directory = image
++            .pe
++            .directory(DIRECTORY_IMPORT)
++            .ok_or_else(|| MappingError::new("the runtime has no import directory"))?;
++        let descriptor =
++            usize::try_from(directory.rva).map_err(|_| MappingError::new("import RVA overflow"))?;
++        let end = descriptor
++            .checked_add(directory.size as usize)
++            .ok_or_else(|| MappingError::new("import directory overflow"))?;
++        if end > image.bytes.len() {
++            return Err(MappingError::new("import directory is outside the image"));
++        }
++        Ok(Self { descriptor, end })
++    }
++
++    /// Reads the next descriptor (the source's per-descriptor entry checks
++    /// and name lookup); `Ok(None)` at the terminator. The thunk table is
++    /// walked separately by [`ImportDescriptor::plan`].
++    pub(crate) fn next_descriptor(
++        &mut self,
++        image: &MappedImage,
++    ) -> Result<Option<ImportDescriptor>, MappingError> {
++        let descriptor = self.descriptor;
++        if descriptor + 20 > self.end {
+             return Err(MappingError::new("unterminated import descriptor table"));
+         }
+         let original = read_u32(&image.bytes, descriptor)?;
+         let name = read_u32(&image.bytes, descriptor + 12)?;
+         let first = read_u32(&image.bytes, descriptor + 16)?;
+         if original == 0 && name == 0 && first == 0 {
+-            return Ok(plans);
++            return Ok(None);
+         }
+         let dll = string_at(&image.bytes, name)?.to_owned();
++        self.descriptor += 20;
++        Ok(Some(ImportDescriptor {
++            dll,
++            original,
++            first,
++        }))
++    }
++}
++
++impl ImportDescriptor {
++    /// Plans this dependency's thunk table (the source's per-dependency
++    /// walk with every bounds check and limit preserved).
++    #[allow(clippy::similar_names)]
++    pub(crate) fn plan(&self, image: &MappedImage) -> Result<ImportPlan, MappingError> {
++        let dll = self.dll.clone();
++        let original = self.original;
++        let first = self.first;
+         // PE32 thunks are u32 with the ordinal flag at bit 31 and 4-byte IAT
+         // slots (the source's walk, preserved exactly). PE32+ thunks are u64
+         // with the ordinal flag at bit 63 and 8-byte IAT slots (the recorded
+@@ -520,8 +600,7 @@ pub fn import_plan(image: &MappedImage) -> Result<Vec<ImportPlan>, MappingError>
+                 "unterminated import thunk for {dll}"
+             )));
+         }
+-        plans.push(ImportPlan { dll, entries });
+-        descriptor += 20;
++        Ok(ImportPlan { dll, entries })
+     }
+ }
+ 
+diff --git a/memdiver-inject/src/options.rs b/memdiver-inject/src/options.rs
+new file mode 100644
+index 0000000..68b629f
+--- /dev/null
++++ b/memdiver-inject/src/options.rs
+@@ -0,0 +1,226 @@
++//! Injection methods, execution methods and options (the source's
++//! `InjectionMethod`/`ExecutionMethod` enums and defaults).
++
++use std::time::Duration;
++
++use crate::error::InjectError;
++
++/// How the DLL becomes resident in the target (the source's
++/// `InjectionMethod`).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
++#[non_exhaustive]
++pub enum Method {
++    /// Remote `LoadLibraryW` of the DLL path written into the target
++    /// (default).
++    #[default]
++    LoadLibrary,
++    /// Explicit PE mapping: headers/sections, relocations, imports, TLS,
++    /// entry stub, section protections.
++    ManualMap,
++}
++
++impl Method {
++    /// The stable CLI name (the source's `name`).
++    #[must_use]
++    pub const fn name(self) -> &'static str {
++        match self {
++            Self::LoadLibrary => "load-library",
++            Self::ManualMap => "manual-map",
++        }
++    }
++
++    /// Parses a stable CLI name (the source's `parse`; the rejection message
++    /// is preserved).
++    pub fn from_name(value: &str) -> Result<Self, InjectError> {
++        match value {
++            "load-library" => Ok(Self::LoadLibrary),
++            "manual-map" => Ok(Self::ManualMap),
++            _ => Err(InjectError::rejected(
++                "invalid_arguments",
++                format!("unknown --method {value:?}; expected load-library or manual-map"),
++            )),
++        }
++    }
++}
++
++/// How code is executed in the target (the source's `ExecutionMethod`).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
++#[non_exhaustive]
++pub enum Execution {
++    /// A new remote thread running the entry point (default).
++    #[default]
++    RemoteThread,
++    /// An existing thread redirected through a context-restoring trampoline.
++    /// i686 targets only (DL-004); rejected as `Unsupported` on x64.
++    HijackThread,
++}
++
++impl Execution {
++    /// The stable CLI name (the source's `name`).
++    #[must_use]
++    pub const fn name(self) -> &'static str {
++        match self {
++            Self::RemoteThread => "remote-thread",
++            Self::HijackThread => "hijack-thread",
++        }
++    }
++
++    /// Parses a stable CLI name (the source's `parse`; the rejection message
++    /// is preserved).
++    pub fn from_name(value: &str) -> Result<Self, InjectError> {
++        match value {
++            "remote-thread" => Ok(Self::RemoteThread),
++            "hijack-thread" => Ok(Self::HijackThread),
++            _ => Err(InjectError::rejected(
++                "invalid_arguments",
++                format!("unknown --execution {value:?}; expected remote-thread or hijack-thread"),
++            )),
++        }
++    }
++}
++
++/// Manual-map tuning (defaults match the Grimoire injector exactly).
++#[derive(Clone, Debug, PartialEq, Eq)]
++#[non_exhaustive]
++pub struct ManualMapOptions {
++    max_image_bytes: usize,
++}
++
++impl Default for ManualMapOptions {
++    fn default() -> Self {
++        Self {
++            max_image_bytes: crate::mapping::MAX_IMAGE_BYTES,
++        }
++    }
++}
++
++impl ManualMapOptions {
++    /// Creates default manual-map options (256 MiB input budget).
++    #[must_use]
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    /// Caps the accepted DLL size (values above the built-in 256 MiB budget
++    /// are clamped to it; the budget rejection is preserved).
++    #[must_use]
++    pub fn with_max_image_bytes(mut self, max_image_bytes: usize) -> Self {
++        self.max_image_bytes = max_image_bytes.min(crate::mapping::MAX_IMAGE_BYTES);
++        self
++    }
++
++    /// The accepted DLL size cap.
++    #[must_use]
++    pub const fn max_image_bytes(&self) -> usize {
++        self.max_image_bytes
++    }
++}
++
++/// Injection options (defaults match the Grimoire injector exactly).
++#[derive(Clone, Debug, PartialEq, Eq)]
++#[non_exhaustive]
++pub struct InjectOptions {
++    load_timeout: Duration,
++    manual_map: ManualMapOptions,
++}
++
++impl Default for InjectOptions {
++    fn default() -> Self {
++        Self {
++            load_timeout: Duration::from_millis(15_000),
++            manual_map: ManualMapOptions::default(),
++        }
++    }
++}
++
++impl InjectOptions {
++    /// Creates default options (15 s load timeout, 256 MiB manual-map
++    /// budget — the source's `LOAD_TIMEOUT_MS` and `MAX_IMAGE_BYTES`).
++    #[must_use]
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    /// Sets the completion timeout shared by both execution methods.
++    #[must_use]
++    pub fn with_load_timeout(mut self, load_timeout: Duration) -> Self {
++        self.load_timeout = load_timeout;
++        self
++    }
++
++    /// Sets the manual-map options.
++    #[must_use]
++    pub fn with_manual_map(mut self, manual_map: ManualMapOptions) -> Self {
++        self.manual_map = manual_map;
++        self
++    }
++
++    /// The completion timeout.
++    #[must_use]
++    pub const fn load_timeout(&self) -> Duration {
++        self.load_timeout
++    }
++
++    /// The manual-map options.
++    #[must_use]
++    pub const fn manual_map(&self) -> &ManualMapOptions {
++        &self.manual_map
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn parses_execution_names_and_rejects_unknown_values() {
++        assert_eq!(
++            Execution::from_name("remote-thread").expect("remote"),
++            Execution::RemoteThread
++        );
++        assert_eq!(
++            Execution::from_name("hijack-thread").expect("hijack"),
++            Execution::HijackThread
++        );
++        assert!(Execution::from_name("other").is_err());
++    }
++
++    #[test]
++    fn parses_method_names_and_rejects_unknown_values() {
++        assert_eq!(
++            Method::from_name("load-library").expect("load"),
++            Method::LoadLibrary
++        );
++        assert_eq!(
++            Method::from_name("manual-map").expect("map"),
++            Method::ManualMap
++        );
++        let error = Method::from_name("other").expect_err("unknown");
++        assert_eq!(
++            error.to_string(),
++            "unknown --method \"other\"; expected load-library or manual-map"
++        );
++    }
++
++    #[test]
++    fn names_round_trip() {
++        for method in [Method::LoadLibrary, Method::ManualMap] {
++            assert_eq!(Method::from_name(method.name()).expect("name"), method);
++        }
++        for execution in [Execution::RemoteThread, Execution::HijackThread] {
++            assert_eq!(
++                Execution::from_name(execution.name()).expect("name"),
++                execution
++            );
++        }
++    }
++
++    #[test]
++    fn defaults_match_the_source() {
++        let options = InjectOptions::new();
++        assert_eq!(options.load_timeout(), Duration::from_millis(15_000));
++        assert_eq!(options.manual_map().max_image_bytes(), 256 * 1024 * 1024);
++        let capped = ManualMapOptions::new().with_max_image_bytes(usize::MAX);
++        assert_eq!(capped.max_image_bytes(), 256 * 1024 * 1024);
++    }
++}
+diff --git a/reports/inj-i1-design/parity.md b/reports/inj-i1-design/parity.md
+index 78da2de..013f31b 100644
+--- a/reports/inj-i1-design/parity.md
++++ b/reports/inj-i1-design/parity.md
+@@ -277,3 +277,129 @@ New tests for the generalisation (not from the source): PE32+ mapping and
+ DIR64 relocations, x64 entry stub, error-code stability, `same_file`/
+ normalisation, protection mapping table, and the end-to-end fixture suites of
+ I4.
++## 9. Mechanism coverage and intentional deviations (`inj-i3-windows-mechanism`)
++
++Every source stage code survives as a stable `InjectError::code` /
++`ExecutionError::code` / `SysError` code with its message preserved:
++
++| Source area | Codes (verbatim) | Ported to |
++| --- | --- | --- |
++| `execution.rs` remote thread | `remote_thread`, `remote_wait`, `remote_thread_timeout`, `remote_exit_code` | `memdiver-inject-sys::windows::InjectorHandle::remote_thread` |
++| `execution.rs` hijack | `thread_snapshot`, `hijack_no_thread`, `hijack_open_thread`, `hijack_suspend`, `hijack_already_suspended`, `hijack_get_context`, `hijack_alloc`, `hijack_write`, `hijack_write_mismatch`, `hijack_cache_flush`, `hijack_set_context`, `hijack_resume`, `hijack_result`, `hijack_thread_exited`, `hijack_timeout`, `hijack_wait`, `hijack_confirm_suspend`, `hijack_confirm_context`, `hijack_confirm`, `hijack_confirm_timeout` | `InjectorHandle::hijack_thread` + `confirm_trampoline_returned` (i686) |
++| `manual_map.rs` remote load | `path_too_long`, `remote_alloc`, `remote_write`, `remote_write_mismatch`, `load_library_failed` | `memdiver_inject::inject::remote_load_library` |
++| `manual_map.rs` remote map | `manual_image_too_large`, `manual_pe`, `manual_image_alloc`, `manual_import`, `manual_tls`, `manual_image_write`, `manual_write_mismatch`, `manual_header_protect`, `manual_section_protect`, `manual_cache_flush`, `manual_stub_alloc`, `manual_stub_write`, `manual_context_write`, `manual_path_write`, `manual_entry`, `manual_entry_failed` | `memdiver_inject::flow::manual_map` + `write_verified` |
++| `win.rs` pre-checks | `open_process`, `module_snapshot`, `already_loaded` report | `Injector::open` / `is_loaded` / `mapping_exists` |
++
++Cleanup discipline (`keep` on ambiguous outcomes — deliberately leaked
++remote allocations), the failure message texts
++(`"...argument memory was left allocated"`, `"...allocations were left in
++place"`, `"; entry stage=N"` enrichment, `"{code}: remote bytes did not read
++back exactly"`), the SuspendedThread resume guard, the trampoline
++confirmation loop and the report shape (`module: Option<u64>`) are preserved.
++
++Message accuracy (scope of "preserved"): every source stage code is verbatim
++and every stable source message is verbatim. The combined `Display` of the
++error type renders `{code}: {message}` for platform and memdiver-sourced
++failures (the source printed code and message as separate report fields);
++I/O failures render `read DLL: {io error}` exactly as the source's
++`manual_read` message, with the path kept programmatically. Raw OS codes are
++kept either in the message (`Win32 error N (0xN)`, sys-owned failures) or in
++the source chain (memdiver-owned failures).
++
++Intentional deviations (each reasoned; none weakens a source rejection):
++
++1. **OS-code message shape.** Failures owned by the sys FFI keep the source's
++   `Win32 error N (0xN)` rendering (`SysError`); failures surfacing through
++   `memdiver` render `{code}: {memdiver error}` with the raw OS code in the
++   source chain instead of in the message. Sanctioned by design section 5.
++   Read-back failures across the map keep the source's mismatch message and
++   attach the I/O cause in the source chain (composite failures keep both
++   causes, per the workspace error policy).
++2. **`PAGE_WRITECOPY` unrepresentable** (GAPS-005): `WriteCopy` sections pass
++   `Protection::WRITE` alone; memdiver rejects the protection change and the
++   map fails closed with `manual_section_protect`.
++3. **`AllocationBase` scan filter** (GAPS-006): restored exactly via a narrow
++   `VirtualQueryEx` primitive in `memdiver-inject-sys`; the only remaining
++   change is the scan ceiling — the source scanned `0x10000..0x8000_0000`
++   (its PE32 world), while x64 targets scan to the Windows x64 user-mode
++   limit `0x0000_8000_0000_0000`, where the last real region ends the loop
++   (additive widening).
++4. **x64 verified lookup** (DL-007): on x64 the `LoadLibraryW` module base is
++   derived from the verified module lookup (the DWORD exit code is
++   truncated); the source's zero-DWORD failure semantics remain the fallback
++   and a failed lookup keeps its cause under the specified message. On PE32
++   the source semantics stand unchanged (no lookup runs).
++5. **Additive bitness rejection** (DL-007): manual map rejects
++   image/target-bitness mismatch as `Unsupported` before touching the target,
++   and HijackThread rejects a 64-bit *target* (an i686 build must not hijack
++   an x64 process) as well as a non-i686 *build*.
++6. **Dependency loads** are verified against the module list on x64 (bare
++   dependency names match by file name; the top-level DLL never falls back to
++   name matching) so a truncated exit code cannot falsely fail a dependency;
++   on PE32 the source's exit-code check stands. Failure precedence matches
++   the source exactly up to entry resolution: descriptor read, dependency
++   load, local load, module refresh, then the thunk walk. Within one
++   dependency the thunk table is fully walked before its entries resolve,
++   so the *order* of two independent failures inside one dependency (a
++   malformed later thunk vs. an earlier unresolvable import) can differ from
++   the source while the same failures are produced with the same messages.
++7. **Hijack resume-failure strengthening.** The source restores the original
++   `EIP` after a failed `ResumeThread` without checking the restore and
++   reports `argument_in_use = false`; the port checks the restore and, when
++   it fails, keeps the trampoline allocation and reports
++   `argument_in_use = true` (the thread may resume into the trampoline at any
++   time). Same code (`hijack_resume`); when the restore also fails, the
++   message names both OS codes (composite failure) and the resume code leads.
++8. **Trampoline confirmation strengthening.** The source ignores
++   `ResumeThread` failures inside `confirm_trampoline_returned` and can
++   report success with the thread left suspended; the port reports
++   `hijack_confirm_resume` with the OS code instead; when the
++   context read also failed, both OS codes appear in the message and the
++   context error is captured before the resume can overwrite it.
++9. **Trust boundary and target-match enforcement** (DL-008). The source is
++   a CLI that assumes a trusted DLL and a same-architecture helper. The
++   library API states the trust boundary: manual-map resolution loads every
++   dependency into the injector process (running their `DllMain` in the
++   caller's address space), so `Injector::inject` takes a `TrustedDll`
++   declaration (`unsafe fn` is impossible under `forbid(unsafe_code)`). The
++   declaration is not validation: dependency names come from the input PE
++   and resolve through the standard loader search order, and the API
++   documents that the caller must control that resolution context.
++   Additive rejections: the injector build's machine architecture must
++   match the target's (the main executable is positively identified by its
++   file name against the process name — the module table is sorted by load
++   address — and its PE header must fit inside the module; only explicit
++   I386/I386 and AMD64/AMD64 pairings are accepted, anything unestablished
++   fails closed as `Unsupported`), and every remote-thread start address is
++   established as valid in the target before use: the injector's
++   `LoadLibraryW` address must lie inside the same module file, at the same
++   base, in the target (both the LoadLibrary method and the manual-map
++   dependency loads run that address; the generated stub is established by
++   construction; `Unsupported`). The sys hijack entry verifies that its
++   process handle, memory handle and thread pid name the same target
++   (`hijack_target_mismatch`) and that the opened thread still belongs to
++   the target after `OpenThread` (thread-id recycling; the handle carries
++   the query right `GetProcessIdOfThread` needs, and a failed query keeps
++   its own Win32 code as `hijack_thread_owner` instead of masquerading as a
++   mismatch). The DLL path is validated and passed to the loader and the
++   entry stub as the lossless native wide form with embedded NULs rejected
++   (`path_invalid`, before any precheck runs) and the stub path write is
++   bounded against the stub allocation before it is issued
++   (`path_too_long`). Path-identity decisions compare normalised native wide
++   forms and handle identity (the handle fallback terminates wide units at
++   its FFI boundary) — lossy display strings are never evidence of identity
++   — and the execution boundaries (entry establishment, the refreshed
++   import cache) require handle identity outright: normalised equality is
++   not proof of identity in a case-sensitive directory. The import cache
++   rechecks the refreshed snapshot so a reused base cannot impersonate a
++   cached module. The x64 mapping scan keeps the source's skip-64-KiB rule
++   for ordinary gaps but treats other query failures as terminal
++   (`manual_scan` with the OS code) instead of scanning an unbounded
++   address space, and a failed stage read after an entry failure is kept as
++   the second cause (`BothCauses`) beside the source's message. None of
++   these weaken a source rejection.
++
++Stayed in Grimoire (parity section 5, unchanged): the CLI contract and its
++tests (`main.rs`), the loader policy and runner tests
++(`grimoire-loader/src/inject.rs`), `Report` JSON shaping, `PeImage` error
++messages behind `manual_pe`, and Wine launcher/runner behaviour.
+diff --git a/reports/inj-i3-windows-mechanism/verification.txt b/reports/inj-i3-windows-mechanism/verification.txt
+new file mode 100644
+index 0000000..d0aaf1e
+--- /dev/null
++++ b/reports/inj-i3-windows-mechanism/verification.txt
+@@ -0,0 +1,119 @@
++Task: inj-i3-windows-mechanism (plan memdiver-inject-development I3)
++Revision: seventh snapshot (round-6 review fixes)
++
++Scope of this revision
++  Unchanged from revision six except the round-6 fixes below: the Windows
++  mechanism (memdiver-inject-sys) and orchestration (memdiver-inject) as
++  described there, with all remote memory through memdiver::Process, all
++  FFI/unsafe in the -sys crate with per-block SAFETY comments whose
++  preconditions the safe wrappers enforce, and the source's codes and stable
++  messages preserved (parity list section 9).
++
++Round-6 review fixes (all findings addressed)
++  BLOCKER the machine check did not establish the main executable -> the
++  executable is positively identified by its file name matching the process
++  name (the module table is sorted by load address), the PE header reads
++  are bounds-checked against the module size, and only explicit I386/I386
++  and AMD64/AMD64 pairings are accepted (Other(_) never matches).
++  BLOCKER the entry check covered only Method::LoadLibrary -> the
++  LoadLibraryW address is established in the target on every path that runs
++  it (the manual-map dependency loads use the same address through the
++  import resolver); the generated stub remains established by construction.
++  BLOCKER OpenThread lacked the query right for GetProcessIdOfThread ->
++  THREAD_QUERY_LIMITED_INFORMATION is requested, a failed owner query keeps
++  its own Win32 code (hijack_thread_owner) and is not confused with a
++  confirmed mismatch (hijack_target_mismatch).
++  MAJOR normalised-path equality could bypass identity -> the execution
++  boundaries (establish_remote_entry, the refreshed import-cache recheck)
++  require handle identity outright (same_file_identity); lexical matching
++  stays only where the source used it.
++  MAJOR the x64 scan could step unboundedly on persistent query failure ->
++  ordinary gaps (ERROR_INVALID_PARAMETER) keep the source's skip-64-KiB
++  rule; any other query failure is terminal with the OS code
++  (manual_scan).
++  MAJOR WAIT_FAILED captured GetLastError after formatting -> the wait
++  error is recorded immediately after the wait, before anything else runs.
++  MAJOR a failed stage read dropped its typed cause -> both causes are kept
++  (new BothCauses carrier) beside the source's exact message.
++  MINOR the machine test compared build_machine() with itself -> replaced
++  by classify_pe_machine assertions for I386/AMD64, an unknown machine
++  (ARM64), and malformed headers.
++
++Ported tests (Grimoire 26 unit tests -> where they live now)
++  execution.rs (2): parses_execution_names_and_rejects_unknown_values ->
++  memdiver-inject/src/options.rs (+ method names, round-trip, defaults);
++  trampoline_restores_through_original_eip_and_uses_stdcall ->
++  memdiver-inject-sys/src/trampoline.rs host test.
++  manual_map.rs (5): all ported in inj-i2-mapping-core (mapping.rs/entry.rs
++  tests).
++  main.rs (4) and grimoire-loader inject.rs (15): stay with the Grimoire CLI
++  and loader policy layers (parity section 5).
++
++Regression tests (cumulative)
++  Host: x64 matrix (verified lookup wins for both DWORD values; zero-DWORD
++  + failed lookup keeps the source message; nonzero + failed lookup gets the
++  extended message; lookup failure keeps its cause under the specified
++  message for both DWORD values), PE32 matrix, trampoline context overflow,
++  SysError cause/recode.
++  Windows (run under Wine): wide-name and ordinal validation, zero-start
++  rejection, kept allocations stay committed after the guard is gone and
++  dropped allocations are released to MEM_FREE (real memdiver allocations
++  against the test's own process, queried with VirtualQueryEx),
++  first-section raw-size guard, stub path-boundary rejection, context-slot
++  narrowing rejection, two names for one file matched by handle identity,
++  import-cache identity recheck rejecting a reused base, PE machine
++  classification (I386/AMD64/unknown/malformed).
++  Live execution and retention against fixture processes is I4's.
++
++Gates run (all PASS)
++  cargo fmt --all -- --check
++  cargo clippy --workspace --all-targets --all-features -- -D warnings
++  cargo check --workspace --all-targets --target x86_64-pc-windows-gnu
++  cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
++  cargo check --workspace --all-targets --target i686-pc-windows-gnu
++  cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
++  cargo test --workspace: memdiver-call 17 + 43 unit, 22 integration, 2 doc;
++  memdiver-inject 33 unit (host); memdiver-inject-sys 6 unit (host)
++  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
++  WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all
++    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
++    cargo test --workspace --target x86_64-pc-windows-gnu:
++    16 + 39 unit, 20 integration, memdiver-inject 42 unit, sys 10 unit, 2 doc
++  WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all
++    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine
++    cargo test --workspace --target i686-pc-windows-gnu:
++    16 + 39 unit, 21 integration, memdiver-inject 42 unit, sys 10 unit, 2 doc
++  cargo package --list -p memdiver-inject --allow-dirty (14 files)
++  cargo package --list -p memdiver-inject-sys --allow-dirty (9 files)
++  cargo package --list -p memdiver-call (12 files)
++  cargo package --list -p memdiver-call-sys (18 files)
++
++Not run
++  The opt-in native-Linux-to-Wine-x86 suite (wine32-tests feature; unchanged
++  this task) and a dedicated MSRV toolchain run (CI covers 1.85).
++  Live injection end-to-end: deferred to I4 (fixture processes, both
++  architectures, both execution methods where DL-004 allows).
++
++Deviations carried (reasoned in parity section 9 / GAPS / DL)
++  GAPS-005 WriteCopy -> Protection::WRITE (memdiver cannot express
++  PAGE_WRITECOPY; map fails closed with manual_section_protect).
++  GAPS-006 worked around via the sys VirtualQueryEx primitive (exact filter);
++  x64 scan ceiling widened additively (parity section 9 item 3).
++  DL-007 x64 verified-lookup module bases; additive image/target bitness
++  rejection; dependency loads verified by module lookup on x64 (bare names
++  for dependencies only).
++  DL-008 TrustedDll trust marker (declaration, not validation); native
++  lossless paths with path_invalid for embedded NULs; wide-form identity
++  with strict identity at execution boundaries; machine match with
++  positively identified main executable; remote entry establishment on
++  every path; hijack target-match, thread-ownership and query-rights
++  guards; bounded stub path write; terminal non-gap scan failures;
++  BothCauses for composite failures (parity section 9 item 9).
++  OS-code message shape for memdiver-sourced failures (design section 5):
++  codes preserved, OS code in the source chain; read-back failures keep the
++  source's mismatch message with the I/O cause in the chain; local-loader
++  and module-verification failures keep the preserved message with the
++  Win32 code beside it and the typed cause in the chain.
++  Two fail-closed strengthenings of the source's hijack cleanup with
++  composite messages keeping both OS codes (parity section 9 items 7-8).
++  Intra-dependency failure ordering nuance (parity section 9 item 6).
+### END DIFF
