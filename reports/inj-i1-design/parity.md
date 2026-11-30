@@ -333,10 +333,13 @@ Intentional deviations (each reasoned; none weakens a source rejection):
    image/target-bitness mismatch as `Unsupported` before touching the target,
    and HijackThread rejects a 64-bit *target* (an i686 build must not hijack
    an x64 process) as well as a non-i686 *build*.
-6. **Dependency loads** are verified against the module list on x64 (bare
-   dependency names match by file name; the top-level DLL never falls back to
-   name matching) so a truncated exit code cannot falsely fail a dependency;
-   on PE32 the source's exit-code check stands. Failure precedence matches
+6. **Dependency loads** keep the source's exit-code semantics on every
+   bitness (a nonzero exit code succeeds); the x64 verified lookup only
+   rescues a truncated zero exit code, and bare dependency names match by
+   file name (the top-level DLL never falls back to name matching) — see the
+   DL-007 clarification, including its residual 4 GiB-boundary corner.
+   The top-level x64 report matrix (item 4) is unchanged. Failure
+   precedence matches
    the source exactly up to entry resolution: descriptor read, dependency
    load, local load, module refresh, then the thunk walk. Within one
    dependency the thunk table is fully walked before its entries resolve,

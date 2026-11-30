@@ -1,0 +1,1204 @@
+# review snapshot: inj-i4-tests
+# base commit: 535b2e55c2c40418a7738083e085683b48115787
+# branch: main
+
+## changed files (status)
+M	Cargo.lock
+M	Cargo.toml
+M	STATUS.md
+M	docs/extraction/DECISION_LOG.md
+M	docs/extraction/LIBRARY_GAPS.md
+M	docs/inject-design.md
+M	memdiver-inject-sys/src/windows.rs
+A	memdiver-inject-tests/Cargo.toml
+A	memdiver-inject-tests/build.rs
+A	memdiver-inject-tests/fixtures/fixture_bad_import.c
+A	memdiver-inject-tests/fixtures/fixture_dll.c
+A	memdiver-inject-tests/fixtures/fixture_host.c
+A	memdiver-inject-tests/fixtures/fixture_writecopy.c
+A	memdiver-inject-tests/src/lib.rs
+A	memdiver-inject-tests/tests/e2e.rs
+M	memdiver-inject/src/inject.rs
+M	reports/inj-i1-design/parity.md
+A	reports/inj-i4-tests/verification.txt
+
+## binaries and lockfiles (sha256 of the staged blob)
+ef517ad64b68c050593d698bd5249b8f660747f989965038e10e527c07e5d010  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
++[[package]]
++name = "memdiver-inject-tests"
++version = "0.0.0"
++dependencies = [
++ "memdiver",
++ "memdiver-inject",
++]
++    "memdiver-inject-tests",
++[package]
++name = "memdiver-inject-tests"
++version = "0.0.0"
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++publish = false
++description = "Injection fixtures and end-to-end tests for memdiver-inject"
++[dependencies]
++memdiver.workspace = true
++memdiver-inject = { path = "../memdiver-inject", version = "0.4.0" }
++[lints]
++workspace = true
+
+## unsafe delta (added/removed lines mentioning unsafe)
+(none)
+
+### BEGIN DIFF
+diff --git a/Cargo.lock b/Cargo.lock
+index 654047a..dc45bc2 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -120,6 +120,14 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
++[[package]]
++name = "memdiver-inject-tests"
++version = "0.0.0"
++dependencies = [
++ "memdiver",
++ "memdiver-inject",
++]
++
+ [[package]]
+ name = "memdiver-local"
+ version = "0.4.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index caa9989..841b36b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -5,6 +5,7 @@ members = [
+     "memdiver-call-tests",
+     "memdiver-inject",
+     "memdiver-inject-sys",
++    "memdiver-inject-tests",
+ ]
+ resolver = "3"
+ 
+diff --git a/STATUS.md b/STATUS.md
+index d708a5c..32c0b7b 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,26 +1,32 @@
+ # Extraction status
+ 
+-- Previous pushed commit: `0b9b82e` (`inject: add the pure manual-map core
+-  with ported tests`).
+-- Previous review task: `inj-i2-mapping-core` (APPROVED, fourth snapshot; all
+-  MAJOR findings fixed across four review rounds, remaining MINORs waived in
+-  the review record).
+-- Current phase: I3 (`inj-i3-windows-mechanism`) — the Windows mechanism:
+-  LoadLibrary and ManualMap injection with RemoteThread and i686 HijackThread
+-  execution, the import resolver, and the Grimoire stage-code parity.
++- Previous pushed commit: `535b2e5` (`inject: add the Windows injection
++  mechanism with both execution methods`).
++- Previous review task: `inj-i3-windows-mechanism` (APPROVED, seventh
++  snapshot; six CHANGES_REQUIRED rounds fixed, two MINOR findings waived in
++  the review record for `inj-i4-tests`).
++- Current phase: I4 (`inj-i4-tests`) — fixture DLLs and host process, and
++  end-to-end Wine tests on i686 and x86_64 covering LoadLibrary and
++  ManualMap with both execution methods, failure injection with leak
++  checks, and double-injection detection.
+ - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
+-  I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`).
+-- Next phase: I4 (`inj-i4-tests`) — end-to-end Wine tests on i686 and x86_64
+-  against fixture processes started by the tests.
++  I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
++  I3 (`inj-i3-windows-mechanism`).
++- Next phase: I5 (`inj-i5-linux-native-wine`, stretch; the I1 design says
++  "Go, with a narrow scope and hard stop conditions"), then I6
++  (`inj-i6-release-prep`).
+ - Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
+   fixtures; every commit requires a blocking extraction review
+-  (`extraction-review-gate`); nothing is published — the owner publishes in the
+-  order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
+-  (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only against
+-  fixture processes started by the tests. DL-003: the wine32 suite is run with
+-  `MEMDIVER_CALL_WINE32_FIXTURE` until its harness lookup is fixed. DL-004:
+-  HijackThread is i686-only. DL-007: x64 module bases come from the verified
+-  module lookup; manual map rejects image/target bitness mismatches.
++  (`extraction-review-gate`); nothing is published — the owner publishes in
++  the order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
++  (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only
++  against fixture processes started by the tests. DL-003: the wine32 suite
++  is run with `MEMDIVER_CALL_WINE32_FIXTURE` until its harness lookup is
++  fixed. DL-004: HijackThread is i686-only. DL-007: x64 module bases come
++  from the verified module lookup; dependency loads keep exit-code
++  semantics (api-set names). DL-008: TrustedDll trust marker; machine
++  match; entry establishment; native wide paths; identity at execution
++  boundaries.
+   Library gaps: `docs/extraction/LIBRARY_GAPS.md` (GAPS-001 instruction-cache
+   flush, GAPS-002 wine32 safe-point selection, GAPS-003 preferred-base
+   allocation, GAPS-004 file identity, GAPS-005 PAGE_WRITECOPY protection,
+diff --git a/docs/extraction/DECISION_LOG.md b/docs/extraction/DECISION_LOG.md
+index 514e4ad..c4db83e 100644
+--- a/docs/extraction/DECISION_LOG.md
++++ b/docs/extraction/DECISION_LOG.md
+@@ -116,11 +116,27 @@ preserved `load_library_failed` message; lookup failure with nonzero exit
+ fails with an extended message). On PE32 the source's exact semantics stand
+ (exit code is the complete HMODULE). The same verified lookup is applied to
+ dependency loads inside import resolution (bare dependency names match by
+-file name), so a truncated exit code can never falsely fail a dependency.
++file name), so a truncated exit code is rescued rather than falsely failing
++a dependency (see the `inj-i4-tests` clarification below for the semantics
++actually implemented and its one residual corner).
+ Additive rejection: manual map refuses images whose bitness does not match
+ the target process (`Unsupported`) before touching the target — the source
+ had no x64 world; executing the entry stub would corrupt a mismatched
+ target. No source rejection or message is weakened.
++
++Clarified by `inj-i4-tests`: dependency loads keep the source's exit-code
++semantics and the verified lookup only rescues a truncated zero exit code.
++Api-set dependency names (`api-ms-win-crt-*.dll`) load successfully but map
++as their real module (`ucrtbase.dll`), so requiring lookup success under the
++alias would falsely fail every such dependency; the end-to-end tests pin
++this behaviour. (This narrows the earlier absolute wording: a truncated
++zero exit code is rescued by the lookup, and the residual corner below is
++the one case that still fails.) The top-level x64 matrix (design section 3)
++is unchanged.
++One residual corner remains: an api-set dependency whose module is mapped on
++an exact 4 GiB boundary (truncated exit code 0, alias unmatchable) fails
++closed with `load_library_failed`; the value is discarded by the resolver
++and the failure is detectable and loud.
+ ## DL-008 — trust boundary, architecture matching and target matching (task `inj-i3-windows-mechanism`, review round 2)
+ 
+ Three enforceable boundaries the Grimoire CLI assumed but a library cannot:
+@@ -154,3 +170,18 @@ execution boundaries), with the import cache rechecked against refreshed
+ module snapshots; the x64 scan treats non-gap query failures as terminal;
+ and composite failures keep both causes. All are additive rejections; no
+ source rejection weakens.
++## DL-009 — failure-injection substitution for the allocation leg (task `inj-i4-tests`, review MAJOR 2)
++
++The design section 8 I4 row lists failure injection "(remote allocation
++fails, import missing, protection change fails) proving no unreported remote
++leaks". A deterministic mid-flow allocation failure against a live target is
++not forceable under Wine (address-space exhaustion is nondeterministic and
++SizeOfImage is capped before allocation). Substituted: the allocation
++failure is exercised against an already-dead target — the flow fails during
++target establishment (`module_snapshot`, before any allocation exists) —
++and the allocation-guard cleanup is covered by the memdiver-inject-sys
++keep/drop allocation tests (I3). The other two legs are exercised exactly as
++written (missing dependency -> `manual_import`; write-without-read section ->
++`manual_section_protect`) with set-based private-region leak proofs. If the
++owner wants the literal leg, a fixture host with a scripted address-space
++exhaustion mode is the follow-up.
+diff --git a/docs/extraction/LIBRARY_GAPS.md b/docs/extraction/LIBRARY_GAPS.md
+index 9e10b1c..c615396 100644
+--- a/docs/extraction/LIBRARY_GAPS.md
++++ b/docs/extraction/LIBRARY_GAPS.md
+@@ -104,4 +104,4 @@ primitive in `memdiver-inject-sys` (`virtual_query` exposes `AllocationBase`
+ alongside base/size/state/type), so `mapping_exists` reproduces the source's
+ exact candidate filter and scan behaviour. The workaround is confined to the
+ FFI layer and used only where memdiver has no equivalent. Proposal for the
+-owner: `Region::allocation_base` would let the workaround go away.
+\ No newline at end of file
++owner: `Region::allocation_base` would let the workaround go away.
+diff --git a/docs/inject-design.md b/docs/inject-design.md
+index 0f733fe..3a16f5e 100644
+--- a/docs/inject-design.md
++++ b/docs/inject-design.md
+@@ -346,4 +346,4 @@ such.
+ | I3 | memdiver-inject-sys (remote thread, hijack, local loader, file identity, flush) + safe orchestration (LoadLibrary, ManualMap remote half, import resolver, guards, `mapping_exists`) + ported execution tests |
+ | I4 | memdiver-inject-tests: i686 + x86_64 fixture DLLs (marker export, DllMain/TLS work), fixture host process, end-to-end under Wine: LoadLibrary and ManualMap with imports and relocations plus failure injection (remote allocation fails, import missing, protection change fails) proving no unreported remote leaks, double-injection `mapping_exists`. Execution matrix per DL-004: both execution methods on i686; on x86_64 `RemoteThread` plus the documented `HijackThread` rejection |
+ | I5 | (stretch, go above) native Linux -> Wine injection path |
+-| I6 | README matrix, rustdoc, CHANGELOG, `cargo package --list`, list of what Grimoire's migration will call |
+\ No newline at end of file
++| I6 | README matrix, rustdoc, CHANGELOG, `cargo package --list`, list of what Grimoire's migration will call |
+diff --git a/memdiver-inject-sys/src/windows.rs b/memdiver-inject-sys/src/windows.rs
+index 582db80..2c12a6d 100644
+--- a/memdiver-inject-sys/src/windows.rs
++++ b/memdiver-inject-sys/src/windows.rs
+@@ -979,7 +979,7 @@ mod hijack {
+                     "hijack_resume",
+                     resume_error,
+                     format!(
+-                        "Win32 error {resume_error} ({resume_error:#x});                          restoring the original context failed with                          Win32 error {restore_error} ({restore_error:#x})"
++                        "Win32 error {resume_error} ({resume_error:#x}); restoring the original context failed with Win32 error {restore_error} ({restore_error:#x})"
+                     ),
+                 ),
+                 true,
+@@ -1098,9 +1098,7 @@ mod hijack {
+                         "hijack_confirm_resume",
+                         resume_error,
+                         format!(
+-                            "Win32 error {resume_error} ({resume_error:#x}); \
+-                             reading the thread context failed with \
+-                             Win32 error {context_error} ({context_error:#x})"
++                            "Win32 error {resume_error} ({resume_error:#x}); reading the thread context failed with Win32 error {context_error} ({context_error:#x})"
+                         ),
+                     ),
+                     None => SysError::os("hijack_confirm_resume", resume_error),
+diff --git a/memdiver-inject-tests/Cargo.toml b/memdiver-inject-tests/Cargo.toml
+new file mode 100644
+index 0000000..76872ff
+--- /dev/null
++++ b/memdiver-inject-tests/Cargo.toml
+@@ -0,0 +1,15 @@
++[package]
++name = "memdiver-inject-tests"
++version = "0.0.0"
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++publish = false
++description = "Injection fixtures and end-to-end tests for memdiver-inject"
++
++[dependencies]
++memdiver.workspace = true
++memdiver-inject = { path = "../memdiver-inject", version = "0.4.0" }
++
++[lints]
++workspace = true
+diff --git a/memdiver-inject-tests/build.rs b/memdiver-inject-tests/build.rs
+new file mode 100644
+index 0000000..8385cbe
+--- /dev/null
++++ b/memdiver-inject-tests/build.rs
+@@ -0,0 +1,202 @@
++//! Builds the injection fixture DLLs and host with the MinGW toolchain that
++//! matches the test target, patches the `.wcopy` section characteristics
++//! (write-without-read, GAPS-005 fixture) and exports the marker RVAs.
++
++use std::env;
++use std::fs;
++use std::path::{Path, PathBuf};
++use std::process::Command;
++
++fn tool(bin: &str) -> String {
++    let prefix = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
++        Ok("x86") => "i686-w64-mingw32-",
++        _ => "x86_64-w64-mingw32-",
++    };
++    format!("{prefix}{bin}")
++}
++
++fn run(command: &mut Command, what: &str) {
++    let status = command.status().unwrap_or_else(|error| {
++        panic!("{what}: could not start {command:?}: {error}");
++    });
++    assert!(status.success(), "{what} failed: {command:?}");
++}
++
++/// Rewrites a PE section's characteristics (name match, 8 bytes).
++fn set_section_characteristics(path: &Path, section: &str, characteristics: u32) {
++    let mut bytes = fs::read(path).expect("read pe");
++    let lfanew = u32::from_le_bytes(bytes[0x3c..0x40].try_into().expect("lfanew")) as usize;
++    assert_eq!(&bytes[lfanew..lfanew + 4], b"PE\0\0", "not a PE image");
++    let coff = lfanew + 4;
++    let section_count = u16::from_le_bytes(bytes[coff + 2..coff + 4].try_into().expect("count"));
++    let optional_size =
++        u16::from_le_bytes(bytes[coff + 16..coff + 18].try_into().expect("optional")) as usize;
++    let table = coff + 20 + optional_size;
++    for index in 0..section_count as usize {
++        let at = table + index * 40;
++        let name = &bytes[at..at + 8];
++        let name = name.iter().take_while(|byte| **byte != 0).count();
++        if bytes[at..at + name] == *section.as_bytes() {
++            bytes[at + 36..at + 40].copy_from_slice(&characteristics.to_le_bytes());
++            fs::write(path, &bytes).expect("write pe");
++            return;
++        }
++    }
++    panic!("section {section} not found in {}", path.display());
++}
++
++/// Reads `SizeOfImage` and `ImageBase` from a PE optional header.
++fn pe_layout(path: &Path) -> (u32, u64) {
++    let bytes = fs::read(path).expect("read pe");
++    let lfanew = u32::from_le_bytes(bytes[0x3c..0x40].try_into().expect("lfanew")) as usize;
++    let optional = lfanew + 4 + 20;
++    let magic = u16::from_le_bytes(bytes[optional..optional + 2].try_into().expect("magic"));
++    let size_of_image =
++        u32::from_le_bytes(bytes[optional + 56..optional + 60].try_into().expect("soi"));
++    let image_base = if magic == 0x20b {
++        u64::from_le_bytes(
++            bytes[optional + 24..optional + 32]
++                .try_into()
++                .expect("base"),
++        )
++    } else {
++        u64::from(u32::from_le_bytes(
++            bytes[optional + 28..optional + 32]
++                .try_into()
++                .expect("base"),
++        ))
++    };
++    (size_of_image, image_base)
++}
++
++/// Clears a PE data-directory entry (index counted from the first).
++fn clear_data_directory(path: &Path, index: usize) {
++    let mut bytes = fs::read(path).expect("read pe");
++    let lfanew = u32::from_le_bytes(bytes[0x3c..0x40].try_into().expect("lfanew")) as usize;
++    let optional = lfanew + 4 + 20;
++    let magic = u16::from_le_bytes(bytes[optional..optional + 2].try_into().expect("magic"));
++    let dirs = if magic == 0x20b {
++        optional + 112
++    } else {
++        optional + 96
++    };
++    let at = dirs + index * 8;
++    bytes[at..at + 8].copy_from_slice(&0_u64.to_le_bytes());
++    fs::write(path, &bytes).expect("write pe");
++}
++
++/// The symbol's RVA: `nm` reports the preferred virtual address, so the
++/// image base is subtracted (pure RVAs pass through unchanged).
++fn symbol_rva(nm: &str, path: &Path, symbol: &str) -> String {
++    let output = Command::new(nm).arg(path).output().expect("nm output");
++    assert!(output.status.success(), "nm failed for {}", path.display());
++    let stdout = String::from_utf8_lossy(&output.stdout);
++    for line in stdout.lines() {
++        let mut fields = line.split_whitespace();
++        if let (Some(value), Some(_kind), Some(name)) =
++            (fields.next(), fields.next(), fields.next())
++        {
++            // i386 COFF symbols carry a leading underscore.
++            if name == symbol || name == format!("_{symbol}") {
++                let value = u64::from_str_radix(value, 16).expect("symbol value");
++                let (_, image_base) = pe_layout(path);
++                let rva = if value >= image_base {
++                    value - image_base
++                } else {
++                    value
++                };
++                return rva.to_string();
++            }
++        }
++    }
++    panic!("symbol {symbol} not found in {}", path.display());
++}
++
++fn main() {
++    println!("cargo:rerun-if-changed=fixtures");
++    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
++        return;
++    }
++    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
++    let gcc = tool("gcc");
++    let dlltool = tool("dlltool");
++    let nm = tool("nm");
++
++    let host = out.join("fixture_host.exe");
++    run(
++        Command::new(&gcc)
++            .args(["-O1", "-o"])
++            .arg(&host)
++            .arg("fixtures/fixture_host.c"),
++        "fixture_host",
++    );
++
++    let dll = out.join("fixture_dll.dll");
++    run(
++        Command::new(&gcc)
++            .args(["-O1", "-shared", "-o"])
++            .arg(&dll)
++            .arg("fixtures/fixture_dll.c"),
++        "fixture_dll",
++    );
++    // The supported manual-map class has no exception directory (the source
++    // rejects exception-directory images; all i386 images qualify).
++    clear_data_directory(&dll, 3);
++
++    // Import library for a DLL that will never exist on the target.
++    let missing_def = out.join("missing.def");
++    fs::write(
++        &missing_def,
++        "LIBRARY \"definitely_missing_xyz.dll\"\nEXPORTS\n  missing_fn\n",
++    )
++    .expect("write missing.def");
++    let missing_lib = out.join("libmissing.a");
++    run(
++        Command::new(&dlltool)
++            .arg("-d")
++            .arg(&missing_def)
++            .arg("-l")
++            .arg(&missing_lib)
++            .arg("-D")
++            .arg("definitely_missing_xyz.dll"),
++        "missing import lib",
++    );
++    let bad_import = out.join("fixture_bad_import.dll");
++    run(
++        Command::new(&gcc)
++            .args(["-O1", "-shared", "-o"])
++            .arg(&bad_import)
++            .arg("fixtures/fixture_bad_import.c")
++            .arg(&missing_lib),
++        "fixture_bad_import",
++    );
++    clear_data_directory(&bad_import, 3);
++
++    // Write-without-read section: IMAGE_SCN_CNT_INITIALIZED_DATA |
++    // IMAGE_SCN_MEM_WRITE, no IMAGE_SCN_MEM_READ (0x40000000 cleared).
++    let writecopy = out.join("fixture_writecopy.dll");
++    run(
++        Command::new(&gcc)
++            .args(["-O1", "-shared", "-o"])
++            .arg(&writecopy)
++            .arg("fixtures/fixture_writecopy.c"),
++        "fixture_writecopy",
++    );
++    set_section_characteristics(&writecopy, ".wcopy", 0x8000_0040);
++    clear_data_directory(&writecopy, 3);
++
++    let marker_rva = symbol_rva(&nm, &dll, "g_marker");
++    let tls_rva = symbol_rva(&nm, &dll, "g_tls_marker");
++    let (_, image_base) = pe_layout(&dll);
++    for (key, value) in [
++        ("FIXTURE_HOST", host.display().to_string()),
++        ("FIXTURE_DLL", dll.display().to_string()),
++        ("FIXTURE_BAD_IMPORT", bad_import.display().to_string()),
++        ("FIXTURE_WRITECOPY", writecopy.display().to_string()),
++        ("FIXTURE_MARKER_RVA", marker_rva),
++        ("FIXTURE_TLS_RVA", tls_rva),
++        ("FIXTURE_IMAGE_BASE", image_base.to_string()),
++    ] {
++        println!("cargo:rustc-env={key}={value}");
++    }
++}
+diff --git a/memdiver-inject-tests/fixtures/fixture_bad_import.c b/memdiver-inject-tests/fixtures/fixture_bad_import.c
+new file mode 100644
+index 0000000..83c9ee1
+--- /dev/null
++++ b/memdiver-inject-tests/fixtures/fixture_bad_import.c
+@@ -0,0 +1,21 @@
++/* Fixture DLL whose import table references a DLL that does not exist:
++ * manual map must fail at dependency load with manual_import. */
++#include <windows.h>
++
++__declspec(dllimport) DWORD missing_fn(void);
++
++/* Image-scale data: a leaked map allocation is unmistakable in the leak
++ * checks (the image is ~4 MiB while loader bookkeeping churns pages). */
++static volatile char big_blob[1 << 22];
++
++__declspec(dllexport) DWORD fixture_bad_import(void) {
++    big_blob[0] = 1;
++    return missing_fn();
++}
++
++BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
++    (void)instance;
++    (void)reason;
++    (void)reserved;
++    return TRUE;
++}
+diff --git a/memdiver-inject-tests/fixtures/fixture_dll.c b/memdiver-inject-tests/fixtures/fixture_dll.c
+new file mode 100644
+index 0000000..54ac78a
+--- /dev/null
++++ b/memdiver-inject-tests/fixtures/fixture_dll.c
+@@ -0,0 +1,32 @@
++/* Fixture DLL: exports a marker, runs work in DllMain and in a TLS
++ * callback, and carries real imports (kernel32) plus base relocations. */
++#include <windows.h>
++
++volatile DWORD g_marker = 0;
++volatile DWORD g_tls_marker = 0;
++/* Forces creation of the TLS directory (native TLS on both MinGW arches). */
++static __thread int tls_anchor = 1;
++
++BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
++    (void)reserved;
++    if (reason == DLL_PROCESS_ATTACH) {
++        g_marker = 0xC0FFEE01;
++        DisableThreadLibraryCalls(instance);
++    }
++    return TRUE;
++}
++
++static void NTAPI tls_callback(PVOID instance, DWORD reason, PVOID reserved) {
++    (void)instance;
++    (void)reserved;
++    if (reason == DLL_PROCESS_ATTACH) {
++        g_tls_marker = 0xC0FFEE02;
++    }
++}
++
++/* MinGW picks TLS callbacks up from .CRT$XLB. */
++__attribute__((section(".CRT$XLB"))) PIMAGE_TLS_CALLBACK fixture_tls_cb = tls_callback;
++
++__declspec(dllexport) DWORD fixture_marker(void) {
++    return g_marker ^ g_tls_marker ^ (DWORD)tls_anchor;
++}
+diff --git a/memdiver-inject-tests/fixtures/fixture_host.c b/memdiver-inject-tests/fixtures/fixture_host.c
+new file mode 100644
+index 0000000..2e2212e
+--- /dev/null
++++ b/memdiver-inject-tests/fixtures/fixture_host.c
+@@ -0,0 +1,16 @@
++/* Fixture host process: the injection target. The main thread spins in a
++ * tight single-threaded loop (a sound thread-hijack target: no locks or
++ * shared state) and exits after two minutes as a safety net. The loop
++ * reads the tick count, which is a kernel32 call (a KUSER_SHARED_DATA fast
++ * path), so EIP makes brief excursions outside the image. */
++#include <windows.h>
++
++volatile DWORD g_spin = 1;
++
++int main(void) {
++    DWORD start = GetTickCount();
++    while (g_spin && GetTickCount() - start < 120000) {
++        /* Spin. */
++    }
++    return 0;
++}
+diff --git a/memdiver-inject-tests/fixtures/fixture_writecopy.c b/memdiver-inject-tests/fixtures/fixture_writecopy.c
+new file mode 100644
+index 0000000..a6b94d4
+--- /dev/null
++++ b/memdiver-inject-tests/fixtures/fixture_writecopy.c
+@@ -0,0 +1,17 @@
++/* Fixture DLL with a write-without-read section (.wcopy): the manual map
++ * must fail closed at the protection change with manual_section_protect
++ * (GAPS-005). The build patches the section characteristics. */
++#include <windows.h>
++
++__attribute__((section(".wcopy"))) volatile char wcopy_data[64] = {1};
++/* Image-scale data: a leaked map allocation is unmistakable in the leak
++ * checks (the image is ~4 MiB while loader bookkeeping churns pages). */
++static volatile char big_blob[1 << 22];
++
++BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
++    (void)instance;
++    (void)reason;
++    (void)reserved;
++    wcopy_data[0] = 2;
++    return TRUE;
++}
+diff --git a/memdiver-inject-tests/src/lib.rs b/memdiver-inject-tests/src/lib.rs
+new file mode 100644
+index 0000000..a7ef519
+--- /dev/null
++++ b/memdiver-inject-tests/src/lib.rs
+@@ -0,0 +1,6 @@
++//! Fixture holder for `memdiver-inject-tests`.
++//!
++//! The crate exists for its end-to-end tests (`tests/e2e.rs`) and its
++//! MinGW-built fixtures (`build.rs`); this library is intentionally empty.
++
++#![forbid(unsafe_code)]
+diff --git a/memdiver-inject-tests/tests/e2e.rs b/memdiver-inject-tests/tests/e2e.rs
+new file mode 100644
+index 0000000..220d0de
+--- /dev/null
++++ b/memdiver-inject-tests/tests/e2e.rs
+@@ -0,0 +1,331 @@
++//! End-to-end injection tests: fixture processes started by the tests
++//! themselves, injected through the real `memdiver-inject` flows.
++//!
++//! These tests are Windows binaries and run under Wine (see AGENTS.md);
++//! what Wine cannot prove is recorded in `reports/inj-i4-tests/`.
++#![cfg(windows)]
++#![allow(clippy::unwrap_used, clippy::expect_used)]
++
++use std::path::{Path, PathBuf};
++use std::process::{Child, Command};
++use std::time::Duration;
++
++use memdiver::{Address, Process, RegionKind};
++use memdiver_inject::{
++    Execution, InjectError, InjectOptions, InjectStatus, Injector, Method, TrustedDll,
++};
++
++/// Converts a build-host path to the form Wine's Windows side resolves
++/// (`Z:\...`; native Windows receives the path unchanged).
++fn wine_path(raw: &str) -> PathBuf {
++    if raw.starts_with('/') {
++        PathBuf::from(format!("Z:{}", raw.replace('/', "\\")))
++    } else {
++        PathBuf::from(raw)
++    }
++}
++
++fn fixture_dll() -> PathBuf {
++    wine_path(env!("FIXTURE_DLL"))
++}
++
++fn marker_rva() -> u64 {
++    env!("FIXTURE_MARKER_RVA").parse().expect("marker rva")
++}
++
++fn tls_rva() -> u64 {
++    env!("FIXTURE_TLS_RVA").parse().expect("tls rva")
++}
++
++/// A running fixture host.
++struct Host {
++    child: Child,
++    pid: u32,
++}
++
++impl Host {
++    fn spawn() -> Self {
++        let path = wine_path(env!("FIXTURE_HOST"));
++        let child = Command::new(&path).spawn().expect("spawn fixture host");
++        let pid = child.id();
++        std::thread::sleep(Duration::from_millis(300));
++        Self { child, pid }
++    }
++
++    fn alive(&mut self) -> bool {
++        self.child.try_wait().expect("wait").is_none()
++    }
++}
++
++impl Drop for Host {
++    fn drop(&mut self) {
++        let _ = self.child.kill();
++        let _ = self.child.wait();
++    }
++}
++
++/// The private-region set (base, size), sorted: our remote allocations are
++/// `MEM_PRIVATE`, while dependency DLLs that legitimately remain loaded are
++/// image mappings (the source keeps them too). Comparing sets (not counts)
++/// proves that no allocation survived and none was replaced.
++fn private_regions(process: &Process) -> Vec<(u64, u64)> {
++    // Let Wine finish retiring the remote thread's stack before sampling.
++    std::thread::sleep(Duration::from_millis(150));
++    let mut regions: Vec<(u64, u64)> = process
++        .regions()
++        .expect("regions")
++        .iter()
++        .filter(|region| region.kind() == RegionKind::Private)
++        .map(|region| (region.base().get(), region.size()))
++        .collect();
++    regions.sort_unstable();
++    regions
++}
++
++/// The fixture's linked (preferred) image base.
++fn fixture_image_base() -> u64 {
++    env!("FIXTURE_IMAGE_BASE").parse().expect("image base")
++}
++
++/// The smallest artifact the injection flow allocates in these failure paths
++/// is image-scale (the failure fixtures carry ~4 MiB of image), while Wine's
++/// own churn stays below this bound: loader bookkeeping of tens of KiB per
++/// call and the ~2 MiB per-thread stack of the remote thread, freed
++/// asynchronously after it exits. No region of this size or larger may
++/// appear or vanish across a failed map, and the total private bytes may
++/// not grow by it either.
++const FIXTURE_SCALE: u64 = 3 * 1024 * 1024;
++
++/// Asserts that no fixture-scale private allocation appeared or vanished
++/// between the two region sets (the exact sets may shift by sub-page loader
++/// bookkeeping, which the source's flow also leaves behind).
++fn assert_no_fixture_scale_leak(before: &[(u64, u64)], after: &[(u64, u64)]) {
++    let before_set: std::collections::HashSet<(u64, u64)> = before.iter().copied().collect();
++    let after_set: std::collections::HashSet<(u64, u64)> = after.iter().copied().collect();
++    for region in before_set.symmetric_difference(&after_set) {
++        assert!(
++            region.1 < FIXTURE_SCALE,
++            "a fixture-scale region changed across the failed map: {region:#x?}"
++        );
++    }
++    let total = |set: &[(u64, u64)]| -> u64 { set.iter().map(|(_, size)| size).sum() };
++    assert!(
++        total(after) < total(before) + FIXTURE_SCALE,
++        "private bytes grew by a fixture-scale amount across the failed map"
++    );
++}
++
++/// DllMain and the TLS callback must both have run in the target.
++fn assert_markers_ran(process: &Process, module: u64) {
++    let marker = process
++        .read_value::<u32>(Address::new(module + marker_rva()))
++        .expect("marker read");
++    assert_eq!(marker, 0xC0FFEE01, "DllMain must have run");
++    let tls = process
++        .read_value::<u32>(Address::new(module + tls_rva()))
++        .expect("tls read");
++    assert_eq!(tls, 0xC0FFEE02, "the TLS callback must have run");
++}
++
++fn inject(
++    injector: &Injector,
++    dll: &Path,
++    method: Method,
++    execution: Execution,
++) -> Result<u64, InjectError> {
++    let report = injector.inject(
++        TrustedDll::trusted(dll),
++        method,
++        execution,
++        &InjectOptions::new(),
++    )?;
++    assert_eq!(report.status, InjectStatus::Injected { method, execution });
++    Ok(report.module.expect("injected module base"))
++}
++
++#[test]
++fn load_library_remote_thread_loads_and_runs_dllmain_and_tls() {
++    let mut host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    let module = inject(
++        &injector,
++        &fixture_dll(),
++        Method::LoadLibrary,
++        Execution::RemoteThread,
++    )
++    .expect("inject");
++    assert_markers_ran(injector.process(), module);
++    assert!(injector.is_loaded(&fixture_dll()).expect("is_loaded"));
++    assert!(host.alive(), "the target must survive the injection");
++}
++
++#[cfg(target_arch = "x86")]
++#[test]
++fn load_library_hijack_thread_loads_and_runs_dllmain_and_tls() {
++    let mut host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    let module = inject(
++        &injector,
++        &fixture_dll(),
++        Method::LoadLibrary,
++        Execution::HijackThread,
++    )
++    .expect("inject");
++    assert_markers_ran(injector.process(), module);
++    assert!(host.alive(), "the target must survive the hijack");
++}
++
++#[cfg(target_arch = "x86")]
++#[test]
++fn manual_map_hijack_thread_maps_with_imports_and_relocations() {
++    let mut host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    let module = inject(
++        &injector,
++        &fixture_dll(),
++        Method::ManualMap,
++        Execution::HijackThread,
++    )
++    .expect("inject");
++    assert_ne!(
++        module,
++        fixture_image_base(),
++        "the OS-chosen base must differ from the linked base so relocations run"
++    );
++    assert_markers_ran(injector.process(), module);
++    assert!(injector.mapping_exists(&fixture_dll()).expect("scan"));
++    assert!(host.alive(), "the target must survive the hijack");
++}
++
++#[test]
++fn manual_map_remote_thread_maps_with_imports_and_relocations() {
++    let mut host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    let module = inject(
++        &injector,
++        &fixture_dll(),
++        Method::ManualMap,
++        Execution::RemoteThread,
++    )
++    .expect("inject");
++    assert_ne!(
++        module,
++        fixture_image_base(),
++        "the OS-chosen base must differ from the linked base so relocations run"
++    );
++    assert_markers_ran(injector.process(), module);
++    assert!(injector.mapping_exists(&fixture_dll()).expect("scan"));
++    assert!(host.alive(), "the target must survive the injection");
++}
++
++#[cfg(not(target_arch = "x86"))]
++#[test]
++fn hijack_thread_is_rejected_on_64_bit_targets() {
++    let host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    let error = injector
++        .inject(
++            TrustedDll::trusted(&fixture_dll()),
++            Method::ManualMap,
++            Execution::HijackThread,
++            &InjectOptions::new(),
++        )
++        .expect_err("hijack is i686-only (DL-004)");
++    assert!(matches!(error, InjectError::Unsupported { .. }));
++}
++
++#[test]
++fn injecting_twice_reports_already_loaded() {
++    let mut host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    inject(
++        &injector,
++        &fixture_dll(),
++        Method::ManualMap,
++        Execution::RemoteThread,
++    )
++    .expect("first map");
++    // The mapping scan detects the earlier map.
++    let report = injector
++        .inject(
++            TrustedDll::trusted(&fixture_dll()),
++            Method::ManualMap,
++            Execution::RemoteThread,
++            &InjectOptions::new(),
++        )
++        .expect("second map");
++    assert_eq!(report.status, InjectStatus::AlreadyLoaded);
++    assert_eq!(report.module, None);
++    // A loader load of the same file is also seen as already resident.
++    let report = injector
++        .inject(
++            TrustedDll::trusted(&fixture_dll()),
++            Method::LoadLibrary,
++            Execution::RemoteThread,
++            &InjectOptions::new(),
++        )
++        .expect("loader load");
++    assert_eq!(report.status, InjectStatus::AlreadyLoaded);
++    assert!(host.alive());
++}
++
++#[test]
++fn a_missing_dependency_fails_cleanly_and_leaks_nothing() {
++    let mut host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    let dll = wine_path(env!("FIXTURE_BAD_IMPORT"));
++    // The first attempt warms the loader (legitimately loaded dependencies
++    // stay loaded, as in the source); the measured failure then proves that
++    // no fixture-scale allocation of ours survives.
++    let _ = inject(&injector, &dll, Method::ManualMap, Execution::RemoteThread)
++        .expect_err("the dependency does not exist");
++    let before = private_regions(injector.process());
++    let error = inject(&injector, &dll, Method::ManualMap, Execution::RemoteThread)
++        .expect_err("the dependency does not exist");
++    assert_eq!(error.code(), "manual_import");
++    assert!(
++        error.to_string().contains("definitely_missing_xyz.dll"),
++        "unexpected message: {error}"
++    );
++    assert!(!injector.mapping_exists(&dll).expect("scan"));
++    let after = private_regions(injector.process());
++    assert_no_fixture_scale_leak(&before, &after);
++    assert!(host.alive());
++}
++
++#[test]
++fn a_write_without_read_section_fails_closed_and_leaks_nothing() {
++    let mut host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    let dll = wine_path(env!("FIXTURE_WRITECOPY"));
++    // First attempt warms the loader; the measured failure then proves that
++    // no fixture-scale allocation of ours survives.
++    let _ = inject(&injector, &dll, Method::ManualMap, Execution::RemoteThread)
++        .expect_err("memdiver cannot express PAGE_WRITECOPY (GAPS-005)");
++    let before = private_regions(injector.process());
++    let error = inject(&injector, &dll, Method::ManualMap, Execution::RemoteThread)
++        .expect_err("memdiver cannot express PAGE_WRITECOPY (GAPS-005)");
++    assert_eq!(error.code(), "manual_section_protect");
++    assert!(!injector.mapping_exists(&dll).expect("scan"));
++    let after = private_regions(injector.process());
++    assert_no_fixture_scale_leak(&before, &after);
++    assert!(host.alive());
++}
++
++#[test]
++fn a_dead_target_fails_cleanly_without_panicking() {
++    let host = Host::spawn();
++    let injector = Injector::open(host.pid).expect("open");
++    drop(host); // the process is gone before any remote allocation
++    // The flow fails during target establishment (the module scan), before
++    // any allocation exists to leak; the guard cleanup for allocation
++    // failures is covered by the memdiver-inject-sys allocation tests.
++    let error = inject(
++        &injector,
++        &fixture_dll(),
++        Method::ManualMap,
++        Execution::RemoteThread,
++    )
++    .expect_err("the target is gone");
++    assert_eq!(error.code(), "module_snapshot");
++}
+diff --git a/memdiver-inject/src/inject.rs b/memdiver-inject/src/inject.rs
+index 5179620..0de56b5 100644
+--- a/memdiver-inject/src/inject.rs
++++ b/memdiver-inject/src/inject.rs
+@@ -432,7 +432,7 @@ pub(crate) fn remote_load_library(
+     } else {
+         Ok(None)
+     };
+-    load_library_outcome(bits64, u64::from(exit_code), lookup)
++    load_library_outcome(bits64, u64::from(exit_code), lookup, dependency)
+ }
+ 
+ /// Establishes the target entry-point invariant for a caller-supplied start
+@@ -487,6 +487,7 @@ fn load_library_outcome(
+     bits64: bool,
+     exit_code: u64,
+     lookup: Result<Option<u64>, InjectError>,
++    dependency: bool,
+ ) -> Result<u64, InjectError> {
+     if !bits64 {
+         // The source's PE32 semantics: the exit code decides; no lookup ran.
+@@ -500,6 +501,29 @@ fn load_library_outcome(
+             Ok(exit_code)
+         };
+     }
++    if dependency {
++        // Dependency loads keep the source's exit-code semantics: the name
++        // can be an api-set alias whose real module cannot be looked up by
++        // that name. The lookup only rescues a truncated zero exit code.
++        return match lookup {
++            Ok(Some(base)) if exit_code == 0 => Ok(base),
++            Err(cause) if exit_code == 0 => Err(InjectError::rejected_with_source(
++                "load_library_failed",
++                "LoadLibraryW returned null; the runtime was not loaded",
++                cause,
++            )),
++            _ => {
++                if exit_code == 0 {
++                    Err(InjectError::rejected(
++                        "load_library_failed",
++                        "LoadLibraryW returned null; the runtime was not loaded",
++                    ))
++                } else {
++                    Ok(exit_code)
++                }
++            }
++        };
++    }
+     match lookup {
+         Ok(Some(base)) => Ok(base),
+         Ok(None) => {
+@@ -589,12 +613,24 @@ mod tests {
+     fn x64_matrix_lets_the_verified_lookup_win() {
+         // zero DWORD + successful lookup -> Injected with the verified base.
+         assert_eq!(
+-            load_library_outcome(true, 0, Ok(Some(0x7ff0_0000_0000))).expect("verified"),
++            load_library_outcome(true, 0, Ok(Some(0x7ff0_0000_0000)), false).expect("verified"),
+             0x7ff0_0000_0000
+         );
+         // nonzero DWORD + successful lookup -> verified base, not the DWORD.
+         assert_eq!(
+-            load_library_outcome(true, 0x1234, Ok(Some(0x7ff0_0000_0000))).expect("verified"),
++            load_library_outcome(true, 0x1234, Ok(Some(0x7ff0_0000_0000)), false)
++                .expect("verified"),
++            0x7ff0_0000_0000
++        );
++        // Dependencies keep the source's exit-code semantics (api-set names
++        // cannot be looked up under their alias).
++        assert_eq!(
++            load_library_outcome(true, 0x1234, Ok(None), true).expect("dep"),
++            0x1234
++        );
++        // A truncated zero exit code is rescued by the lookup.
++        assert_eq!(
++            load_library_outcome(true, 0, Ok(Some(0x7ff0_0000_0000)), true).expect("dep"),
+             0x7ff0_0000_0000
+         );
+     }
+@@ -602,14 +638,14 @@ mod tests {
+     #[test]
+     fn x64_matrix_falls_back_to_the_source_semantics() {
+         // zero DWORD + failed lookup -> the preserved message.
+-        let error = load_library_outcome(true, 0, Ok(None)).expect_err("zero");
++        let error = load_library_outcome(true, 0, Ok(None), false).expect_err("zero");
+         assert_eq!(error.code(), "load_library_failed");
+         assert_eq!(
+             error.to_string(),
+             "LoadLibraryW returned null; the runtime was not loaded"
+         );
+         // nonzero DWORD + failed lookup -> the extended message.
+-        let error = load_library_outcome(true, 0x1234, Ok(None)).expect_err("not found");
++        let error = load_library_outcome(true, 0x1234, Ok(None), false).expect_err("not found");
+         assert_eq!(
+             error.to_string(),
+             "the loader reported success but the module could not be located"
+@@ -623,6 +659,7 @@ mod tests {
+                 "module_snapshot",
+                 "enumeration broke",
+             )),
++            false,
+         )
+         .expect_err("lookup failed");
+         assert_eq!(error.code(), "load_library_failed");
+@@ -638,6 +675,7 @@ mod tests {
+                 "module_snapshot",
+                 "enumeration broke",
+             )),
++            false,
+         )
+         .expect_err("lookup failed");
+         assert_eq!(error.code(), "load_library_failed");
+@@ -651,10 +689,10 @@ mod tests {
+     #[test]
+     fn pe32_matrix_keeps_the_source_semantics() {
+         assert_eq!(
+-            load_library_outcome(false, 0x1000, Ok(None)).expect("base"),
++            load_library_outcome(false, 0x1000, Ok(None), false).expect("base"),
+             0x1000
+         );
+-        let error = load_library_outcome(false, 0, Ok(None)).expect_err("zero");
++        let error = load_library_outcome(false, 0, Ok(None), false).expect_err("zero");
+         assert_eq!(
+             error.to_string(),
+             "LoadLibraryW returned null; the runtime was not loaded"
+diff --git a/reports/inj-i1-design/parity.md b/reports/inj-i1-design/parity.md
+index 013f31b..cdaad74 100644
+--- a/reports/inj-i1-design/parity.md
++++ b/reports/inj-i1-design/parity.md
+@@ -333,10 +333,13 @@ Intentional deviations (each reasoned; none weakens a source rejection):
+    image/target-bitness mismatch as `Unsupported` before touching the target,
+    and HijackThread rejects a 64-bit *target* (an i686 build must not hijack
+    an x64 process) as well as a non-i686 *build*.
+-6. **Dependency loads** are verified against the module list on x64 (bare
+-   dependency names match by file name; the top-level DLL never falls back to
+-   name matching) so a truncated exit code cannot falsely fail a dependency;
+-   on PE32 the source's exit-code check stands. Failure precedence matches
++6. **Dependency loads** keep the source's exit-code semantics on every
++   bitness (a nonzero exit code succeeds); the x64 verified lookup only
++   rescues a truncated zero exit code, and bare dependency names match by
++   file name (the top-level DLL never falls back to name matching) — see the
++   DL-007 clarification, including its residual 4 GiB-boundary corner.
++   The top-level x64 report matrix (item 4) is unchanged. Failure
++   precedence matches
+    the source exactly up to entry resolution: descriptor read, dependency
+    load, local load, module refresh, then the thunk walk. Within one
+    dependency the thunk table is fully walked before its entries resolve,
+diff --git a/reports/inj-i4-tests/verification.txt b/reports/inj-i4-tests/verification.txt
+new file mode 100644
+index 0000000..741ca2a
+--- /dev/null
++++ b/reports/inj-i4-tests/verification.txt
+@@ -0,0 +1,125 @@
++Task: inj-i4-tests (plan memdiver-inject-development I4)
++Revision: third snapshot (round-2 review fixes)
++
++Round-2 review fixes (all findings addressed)
++  MAJOR the relocation assertion is now in BOTH manual-map tests (the i686
++  hijack path also asserts the injected base differs from the linked base).
++  MINOR DL-007's absolute "never falsely fail" sentence softened in place
++  (the clarification below carries the implemented semantics).
++  MINOR fixture comments updated to the actual ~4 MiB image scale.
++  MINOR the dependency branch of load_library_outcome keeps the lookup
++  cause (rejected_with_source) exactly like the top-level branch.
++
++Scope of this revision
++  memdiver-inject-tests (publish = false): MinGW-built fixtures via build.rs
++  (fixture_dll with a marker export plus DllMain and TLS-callback work and
++  real kernel32 imports/relocations; fixture_bad_import importing a DLL that
++  never exists, ~4 MiB image; fixture_writecopy with a write-without-read
++  .wcopy section whose PE characteristics the build patches
++  (IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_WRITE, no MEM_READ),
++  ~4 MiB image; fixture_host whose main thread spins in a quiescent
++  single-threaded loop, a sound hijack target), and
++  tests/e2e.rs driving the real memdiver-inject flows against fixture host
++  processes started by the tests themselves.
++  memdiver-inject (behaviour refinement found by the e2e tests):
++  load_library_outcome dependency semantics. Api-set dependency names
++  (api-ms-win-crt-*.dll) load successfully but map as their real module
++  (ucrtbase.dll), so the x64 verified lookup cannot match the alias.
++  Dependency loads therefore keep the source's exit-code semantics and the
++  lookup only rescues a truncated zero exit code; the top-level x64 matrix
++  of design section 3 is unchanged. The matrix tests cover both. Residual
++  corner recorded in the DL-007 clarification (api-set dependency on an
++  exact 4 GiB boundary fails closed; value discarded by the resolver).
++
++Round-1 review fixes (all findings addressed)
++  MAJOR the two I3 waived MINORs promised "fixed in inj-i4-tests" are fixed
++  in this snapshot: the hijack_resume composite message's runs of spaces are
++  gone (single-space text; the hijack_confirm_resume message aligned), and
++  the trailing newlines of docs/inject-design.md and
++  docs/extraction/LIBRARY_GAPS.md are restored.
++  MAJOR the allocation-failure record claim was overstated -> the dead-target
++  test fails during target establishment (module_snapshot), before any
++  allocation exists; the test now pins that single code, the substitution is
++  recorded as DL-009, and the guard cleanup stays covered by the
++  memdiver-inject-sys allocation tests.
++  MINOR build.rs comment/constant mismatch -> .wcopy patched with
++  0x8000_0040 (CNT_INITIALIZED_DATA | MEM_WRITE) as documented.
++  MINOR unsupported record claims -> the manual-map tests assert the
++  injected base differs from the fixture's linked base (relocations
++  exercised), and the double-injection wording now credits the mapping scan
++  (the module scan covers loader loads; the test short-circuits at the
++  mapping scan).
++  MINOR parity section 9 item 6 now states the refined dependency
++  precedence (exit-code-first, lookup rescues truncated zero) and points at
++  the DL-007 clarification.
++  MINOR "never falsely fail" softened (DL-007 clarification notes the
++  residual 4 GiB-boundary corner).
++  MINOR leak checks compare sorted (base, size) private-region sets, not
++  counts.
++  MINOR fixture_host comment reworded (the tick-count read is a kernel32
++  fast path; EIP makes brief excursions outside the image).
++
++End-to-end matrix (tests/e2e.rs; each against its own fixture host)
++  i686 (8 tests): LoadLibrary+RemoteThread, LoadLibrary+HijackThread,
++  ManualMap+RemoteThread, ManualMap+HijackThread (both with imports and
++  relocations: the tests assert the injected base differs from the linked
++  base), double injection reports AlreadyLoaded via the mapping scan,
++  missing dependency fails with manual_import and leaks nothing,
++  write-without-read section fails closed with manual_section_protect and
++  leaks nothing, dead target fails cleanly at module_snapshot without
++  panicking.
++  x86_64 (7 tests): the same matrix minus the two hijack tests, plus
++  HijackThread rejected as Unsupported (DL-004).
++  Success verification: DllMain and the TLS callback are proven to have run
++  in the target by reading their marker globals at the injected base
++  (0xC0FFEE01 / 0xC0FFEE02; RVAs extracted at build time).
++  Leak verification: the failing tests warm the loader with a first attempt
++  (legitimately loaded dependencies stay loaded and loader bookkeeping
++  churns, as in the source), then prove that no fixture-scale allocation of
++  ours survives the second failure: no private region of 3 MiB or larger may
++  appear or vanish between the settled region sets and the total private
++  bytes may not grow by that much either (the failure fixtures carry ~4 MiB
++  of image so a leaked map is unmistakable; Wine's observed churn stays
++  below the bound: tens of KiB of loader bookkeeping per call and the ~2 MiB
++  per-thread stack of the remote thread, retired asynchronously after it
++  exits — sampling waits 150 ms for it). The mapping scan additionally
++  proves no image mapping survived.
++
++Ported tests note
++  The I3 inventory stands; I4 adds no Grimoire unit ports (the loader policy
++  tests stay in Grimoire). The failure-injection trio corresponds to the
++  skill's "remote allocation fails, import missing, protection change
++  fails" with the allocation leg substituted as recorded in DL-009 (dead
++  target establishment failure + I3 guard tests; the other two legs are
++  exercised exactly as written).
++
++Gates run (all PASS)
++  cargo fmt --all -- --check
++  cargo clippy --workspace --all-targets --all-features -- -D warnings
++  cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
++  cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
++  cargo test --workspace (host)
++  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
++  WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all
++    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
++    cargo test --workspace --target x86_64-pc-windows-gnu
++  WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all
++    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine
++    cargo test --workspace --target i686-pc-windows-gnu
++  (both Wine workspace suites: memdiver-inject-tests 7 (x64) / 8 (i686)
++  e2e tests pass alongside the full workspace suites)
++
++What Wine cannot prove
++  Control Flow Guard, CET/shadow stacks and native Windows loader-lock
++  semantics are not enforced by Wine; the hijack trampoline runs without
++  CET here and must be re-validated on native Windows. Native x64
++  thread hijacking does not exist by design (DL-004). Mid-flow allocation
++  exhaustion against a live target is not forceable deterministically (the
++  DL-009 substitution). Antivirus/EDR interference and cross-session
++  privilege boundaries are out of scope for the fixtures.
++
++Known cosmetic notes
++  build.rs: fixture sources are compiled by MinGW gcc (the host clang LSP
++  cannot parse windows.h; not an error). The workspace manifest warns about
++  the unused memdiver-inject dependency of memdiver-inject-tests (its tests
++  use it; same pre-existing pattern as memdiver-call-tests).
+### END DIFF

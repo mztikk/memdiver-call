@@ -1,0 +1,125 @@
+Task: inj-i4-tests (plan memdiver-inject-development I4)
+Revision: third snapshot (round-2 review fixes)
+
+Round-2 review fixes (all findings addressed)
+  MAJOR the relocation assertion is now in BOTH manual-map tests (the i686
+  hijack path also asserts the injected base differs from the linked base).
+  MINOR DL-007's absolute "never falsely fail" sentence softened in place
+  (the clarification below carries the implemented semantics).
+  MINOR fixture comments updated to the actual ~4 MiB image scale.
+  MINOR the dependency branch of load_library_outcome keeps the lookup
+  cause (rejected_with_source) exactly like the top-level branch.
+
+Scope of this revision
+  memdiver-inject-tests (publish = false): MinGW-built fixtures via build.rs
+  (fixture_dll with a marker export plus DllMain and TLS-callback work and
+  real kernel32 imports/relocations; fixture_bad_import importing a DLL that
+  never exists, ~4 MiB image; fixture_writecopy with a write-without-read
+  .wcopy section whose PE characteristics the build patches
+  (IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_WRITE, no MEM_READ),
+  ~4 MiB image; fixture_host whose main thread spins in a quiescent
+  single-threaded loop, a sound hijack target), and
+  tests/e2e.rs driving the real memdiver-inject flows against fixture host
+  processes started by the tests themselves.
+  memdiver-inject (behaviour refinement found by the e2e tests):
+  load_library_outcome dependency semantics. Api-set dependency names
+  (api-ms-win-crt-*.dll) load successfully but map as their real module
+  (ucrtbase.dll), so the x64 verified lookup cannot match the alias.
+  Dependency loads therefore keep the source's exit-code semantics and the
+  lookup only rescues a truncated zero exit code; the top-level x64 matrix
+  of design section 3 is unchanged. The matrix tests cover both. Residual
+  corner recorded in the DL-007 clarification (api-set dependency on an
+  exact 4 GiB boundary fails closed; value discarded by the resolver).
+
+Round-1 review fixes (all findings addressed)
+  MAJOR the two I3 waived MINORs promised "fixed in inj-i4-tests" are fixed
+  in this snapshot: the hijack_resume composite message's runs of spaces are
+  gone (single-space text; the hijack_confirm_resume message aligned), and
+  the trailing newlines of docs/inject-design.md and
+  docs/extraction/LIBRARY_GAPS.md are restored.
+  MAJOR the allocation-failure record claim was overstated -> the dead-target
+  test fails during target establishment (module_snapshot), before any
+  allocation exists; the test now pins that single code, the substitution is
+  recorded as DL-009, and the guard cleanup stays covered by the
+  memdiver-inject-sys allocation tests.
+  MINOR build.rs comment/constant mismatch -> .wcopy patched with
+  0x8000_0040 (CNT_INITIALIZED_DATA | MEM_WRITE) as documented.
+  MINOR unsupported record claims -> the manual-map tests assert the
+  injected base differs from the fixture's linked base (relocations
+  exercised), and the double-injection wording now credits the mapping scan
+  (the module scan covers loader loads; the test short-circuits at the
+  mapping scan).
+  MINOR parity section 9 item 6 now states the refined dependency
+  precedence (exit-code-first, lookup rescues truncated zero) and points at
+  the DL-007 clarification.
+  MINOR "never falsely fail" softened (DL-007 clarification notes the
+  residual 4 GiB-boundary corner).
+  MINOR leak checks compare sorted (base, size) private-region sets, not
+  counts.
+  MINOR fixture_host comment reworded (the tick-count read is a kernel32
+  fast path; EIP makes brief excursions outside the image).
+
+End-to-end matrix (tests/e2e.rs; each against its own fixture host)
+  i686 (8 tests): LoadLibrary+RemoteThread, LoadLibrary+HijackThread,
+  ManualMap+RemoteThread, ManualMap+HijackThread (both with imports and
+  relocations: the tests assert the injected base differs from the linked
+  base), double injection reports AlreadyLoaded via the mapping scan,
+  missing dependency fails with manual_import and leaks nothing,
+  write-without-read section fails closed with manual_section_protect and
+  leaks nothing, dead target fails cleanly at module_snapshot without
+  panicking.
+  x86_64 (7 tests): the same matrix minus the two hijack tests, plus
+  HijackThread rejected as Unsupported (DL-004).
+  Success verification: DllMain and the TLS callback are proven to have run
+  in the target by reading their marker globals at the injected base
+  (0xC0FFEE01 / 0xC0FFEE02; RVAs extracted at build time).
+  Leak verification: the failing tests warm the loader with a first attempt
+  (legitimately loaded dependencies stay loaded and loader bookkeeping
+  churns, as in the source), then prove that no fixture-scale allocation of
+  ours survives the second failure: no private region of 3 MiB or larger may
+  appear or vanish between the settled region sets and the total private
+  bytes may not grow by that much either (the failure fixtures carry ~4 MiB
+  of image so a leaked map is unmistakable; Wine's observed churn stays
+  below the bound: tens of KiB of loader bookkeeping per call and the ~2 MiB
+  per-thread stack of the remote thread, retired asynchronously after it
+  exits — sampling waits 150 ms for it). The mapping scan additionally
+  proves no image mapping survived.
+
+Ported tests note
+  The I3 inventory stands; I4 adds no Grimoire unit ports (the loader policy
+  tests stay in Grimoire). The failure-injection trio corresponds to the
+  skill's "remote allocation fails, import missing, protection change
+  fails" with the allocation leg substituted as recorded in DL-009 (dead
+  target establishment failure + I3 guard tests; the other two legs are
+  exercised exactly as written).
+
+Gates run (all PASS)
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -D warnings
+  cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+  cargo clippy --workspace --all-targets --target i686-pc-windows-gnu -- -D warnings
+  cargo test --workspace (host)
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+  WINEPREFIX="$PWD/.wine-x64" WINEDEBUG=-all
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target x86_64-pc-windows-gnu
+  WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all
+    CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine
+    cargo test --workspace --target i686-pc-windows-gnu
+  (both Wine workspace suites: memdiver-inject-tests 7 (x64) / 8 (i686)
+  e2e tests pass alongside the full workspace suites)
+
+What Wine cannot prove
+  Control Flow Guard, CET/shadow stacks and native Windows loader-lock
+  semantics are not enforced by Wine; the hijack trampoline runs without
+  CET here and must be re-validated on native Windows. Native x64
+  thread hijacking does not exist by design (DL-004). Mid-flow allocation
+  exhaustion against a live target is not forceable deterministically (the
+  DL-009 substitution). Antivirus/EDR interference and cross-session
+  privilege boundaries are out of scope for the fixtures.
+
+Known cosmetic notes
+  build.rs: fixture sources are compiled by MinGW gcc (the host clang LSP
+  cannot parse windows.h; not an error). The workspace manifest warns about
+  the unused memdiver-inject dependency of memdiver-inject-tests (its tests
+  use it; same pre-existing pattern as memdiver-call-tests).

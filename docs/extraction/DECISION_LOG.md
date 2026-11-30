@@ -116,11 +116,27 @@ preserved `load_library_failed` message; lookup failure with nonzero exit
 fails with an extended message). On PE32 the source's exact semantics stand
 (exit code is the complete HMODULE). The same verified lookup is applied to
 dependency loads inside import resolution (bare dependency names match by
-file name), so a truncated exit code can never falsely fail a dependency.
+file name), so a truncated exit code is rescued rather than falsely failing
+a dependency (see the `inj-i4-tests` clarification below for the semantics
+actually implemented and its one residual corner).
 Additive rejection: manual map refuses images whose bitness does not match
 the target process (`Unsupported`) before touching the target — the source
 had no x64 world; executing the entry stub would corrupt a mismatched
 target. No source rejection or message is weakened.
+
+Clarified by `inj-i4-tests`: dependency loads keep the source's exit-code
+semantics and the verified lookup only rescues a truncated zero exit code.
+Api-set dependency names (`api-ms-win-crt-*.dll`) load successfully but map
+as their real module (`ucrtbase.dll`), so requiring lookup success under the
+alias would falsely fail every such dependency; the end-to-end tests pin
+this behaviour. (This narrows the earlier absolute wording: a truncated
+zero exit code is rescued by the lookup, and the residual corner below is
+the one case that still fails.) The top-level x64 matrix (design section 3)
+is unchanged.
+One residual corner remains: an api-set dependency whose module is mapped on
+an exact 4 GiB boundary (truncated exit code 0, alias unmatchable) fails
+closed with `load_library_failed`; the value is discarded by the resolver
+and the failure is detectable and loud.
 ## DL-008 — trust boundary, architecture matching and target matching (task `inj-i3-windows-mechanism`, review round 2)
 
 Three enforceable boundaries the Grimoire CLI assumed but a library cannot:
@@ -154,3 +170,18 @@ execution boundaries), with the import cache rechecked against refreshed
 module snapshots; the x64 scan treats non-gap query failures as terminal;
 and composite failures keep both causes. All are additive rejections; no
 source rejection weakens.
+## DL-009 — failure-injection substitution for the allocation leg (task `inj-i4-tests`, review MAJOR 2)
+
+The design section 8 I4 row lists failure injection "(remote allocation
+fails, import missing, protection change fails) proving no unreported remote
+leaks". A deterministic mid-flow allocation failure against a live target is
+not forceable under Wine (address-space exhaustion is nondeterministic and
+SizeOfImage is capped before allocation). Substituted: the allocation
+failure is exercised against an already-dead target — the flow fails during
+target establishment (`module_snapshot`, before any allocation exists) —
+and the allocation-guard cleanup is covered by the memdiver-inject-sys
+keep/drop allocation tests (I3). The other two legs are exercised exactly as
+written (missing dependency -> `manual_import`; write-without-read section ->
+`manual_section_protect`) with set-based private-region leak proofs. If the
+owner wants the literal leg, a fixture host with a scripted address-space
+exhaustion mode is the follow-up.

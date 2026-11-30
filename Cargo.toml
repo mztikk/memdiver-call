@@ -5,6 +5,7 @@ members = [
     "memdiver-call-tests",
     "memdiver-inject",
     "memdiver-inject-sys",
+    "memdiver-inject-tests",
 ]
 resolver = "3"
 

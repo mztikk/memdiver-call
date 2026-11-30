@@ -432,7 +432,7 @@ pub(crate) fn remote_load_library(
     } else {
         Ok(None)
     };
-    load_library_outcome(bits64, u64::from(exit_code), lookup)
+    load_library_outcome(bits64, u64::from(exit_code), lookup, dependency)
 }
 
 /// Establishes the target entry-point invariant for a caller-supplied start
@@ -487,6 +487,7 @@ fn load_library_outcome(
     bits64: bool,
     exit_code: u64,
     lookup: Result<Option<u64>, InjectError>,
+    dependency: bool,
 ) -> Result<u64, InjectError> {
     if !bits64 {
         // The source's PE32 semantics: the exit code decides; no lookup ran.
@@ -498,6 +499,29 @@ fn load_library_outcome(
             ))
         } else {
             Ok(exit_code)
+        };
+    }
+    if dependency {
+        // Dependency loads keep the source's exit-code semantics: the name
+        // can be an api-set alias whose real module cannot be looked up by
+        // that name. The lookup only rescues a truncated zero exit code.
+        return match lookup {
+            Ok(Some(base)) if exit_code == 0 => Ok(base),
+            Err(cause) if exit_code == 0 => Err(InjectError::rejected_with_source(
+                "load_library_failed",
+                "LoadLibraryW returned null; the runtime was not loaded",
+                cause,
+            )),
+            _ => {
+                if exit_code == 0 {
+                    Err(InjectError::rejected(
+                        "load_library_failed",
+                        "LoadLibraryW returned null; the runtime was not loaded",
+                    ))
+                } else {
+                    Ok(exit_code)
+                }
+            }
         };
     }
     match lookup {
@@ -589,12 +613,24 @@ mod tests {
     fn x64_matrix_lets_the_verified_lookup_win() {
         // zero DWORD + successful lookup -> Injected with the verified base.
         assert_eq!(
-            load_library_outcome(true, 0, Ok(Some(0x7ff0_0000_0000))).expect("verified"),
+            load_library_outcome(true, 0, Ok(Some(0x7ff0_0000_0000)), false).expect("verified"),
             0x7ff0_0000_0000
         );
         // nonzero DWORD + successful lookup -> verified base, not the DWORD.
         assert_eq!(
-            load_library_outcome(true, 0x1234, Ok(Some(0x7ff0_0000_0000))).expect("verified"),
+            load_library_outcome(true, 0x1234, Ok(Some(0x7ff0_0000_0000)), false)
+                .expect("verified"),
+            0x7ff0_0000_0000
+        );
+        // Dependencies keep the source's exit-code semantics (api-set names
+        // cannot be looked up under their alias).
+        assert_eq!(
+            load_library_outcome(true, 0x1234, Ok(None), true).expect("dep"),
+            0x1234
+        );
+        // A truncated zero exit code is rescued by the lookup.
+        assert_eq!(
+            load_library_outcome(true, 0, Ok(Some(0x7ff0_0000_0000)), true).expect("dep"),
             0x7ff0_0000_0000
         );
     }
@@ -602,14 +638,14 @@ mod tests {
     #[test]
     fn x64_matrix_falls_back_to_the_source_semantics() {
         // zero DWORD + failed lookup -> the preserved message.
-        let error = load_library_outcome(true, 0, Ok(None)).expect_err("zero");
+        let error = load_library_outcome(true, 0, Ok(None), false).expect_err("zero");
         assert_eq!(error.code(), "load_library_failed");
         assert_eq!(
             error.to_string(),
             "LoadLibraryW returned null; the runtime was not loaded"
         );
         // nonzero DWORD + failed lookup -> the extended message.
-        let error = load_library_outcome(true, 0x1234, Ok(None)).expect_err("not found");
+        let error = load_library_outcome(true, 0x1234, Ok(None), false).expect_err("not found");
         assert_eq!(
             error.to_string(),
             "the loader reported success but the module could not be located"
@@ -623,6 +659,7 @@ mod tests {
                 "module_snapshot",
                 "enumeration broke",
             )),
+            false,
         )
         .expect_err("lookup failed");
         assert_eq!(error.code(), "load_library_failed");
@@ -638,6 +675,7 @@ mod tests {
                 "module_snapshot",
                 "enumeration broke",
             )),
+            false,
         )
         .expect_err("lookup failed");
         assert_eq!(error.code(), "load_library_failed");
@@ -651,10 +689,10 @@ mod tests {
     #[test]
     fn pe32_matrix_keeps_the_source_semantics() {
         assert_eq!(
-            load_library_outcome(false, 0x1000, Ok(None)).expect("base"),
+            load_library_outcome(false, 0x1000, Ok(None), false).expect("base"),
             0x1000
         );
-        let error = load_library_outcome(false, 0, Ok(None)).expect_err("zero");
+        let error = load_library_outcome(false, 0, Ok(None), false).expect_err("zero");
         assert_eq!(
             error.to_string(),
             "LoadLibraryW returned null; the runtime was not loaded"

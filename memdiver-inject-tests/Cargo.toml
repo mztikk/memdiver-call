@@ -1,0 +1,15 @@
+[package]
+name = "memdiver-inject-tests"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Injection fixtures and end-to-end tests for memdiver-inject"
+
+[dependencies]
+memdiver.workspace = true
+memdiver-inject = { path = "../memdiver-inject", version = "0.4.0" }
+
+[lints]
+workspace = true

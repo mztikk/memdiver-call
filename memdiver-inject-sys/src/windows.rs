@@ -979,7 +979,7 @@ mod hijack {
                     "hijack_resume",
                     resume_error,
                     format!(
-                        "Win32 error {resume_error} ({resume_error:#x});                          restoring the original context failed with                          Win32 error {restore_error} ({restore_error:#x})"
+                        "Win32 error {resume_error} ({resume_error:#x}); restoring the original context failed with Win32 error {restore_error} ({restore_error:#x})"
                     ),
                 ),
                 true,
@@ -1098,9 +1098,7 @@ mod hijack {
                         "hijack_confirm_resume",
                         resume_error,
                         format!(
-                            "Win32 error {resume_error} ({resume_error:#x}); \
-                             reading the thread context failed with \
-                             Win32 error {context_error} ({context_error:#x})"
+                            "Win32 error {resume_error} ({resume_error:#x}); reading the thread context failed with Win32 error {context_error} ({context_error:#x})"
                         ),
                     ),
                     None => SysError::os("hijack_confirm_resume", resume_error),
