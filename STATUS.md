@@ -1,22 +1,19 @@
 # Extraction status
 
-- Previous pushed commit: `b6d117b` (`inject: add the native
-  Linux-to-Wine injection path`).
-- Previous review task: `inj-i5-linux-native-wine` (APPROVED, third
-  snapshot; two CHANGES_REQUIRED rounds fixed, eight MINOR findings waived
-  in the review record and fixed with `inj-i6-release-prep`).
-- Current phase: I6 (`inj-i6-release-prep`) — release preparation: the
-  carried I5 MINORs, CHANGELOGs for the inject crates, the README feature
-  matrices, the Grimoire-migration call list
-  (`docs/extraction/grimoire-migration.md`) and the packaging checks.
+- Previous pushed commit: `0f5c9ef` (`inject: prepare the 0.4.0 releases`).
+- Previous review task: `inj-i6-release-prep` (APPROVED, second snapshot).
+- Current task: `gate-review-budget` — process-only change, no code: the
+  owner's cap of 5 reviews per commit (DL-011) in the gate skill, the
+  reviewer definitions, `AGENTS.md` and the decision log.
 - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
-  I5 (`inj-i5-linux-native-wine`).
+  I5 (`inj-i5-linux-native-wine`), I6 (`inj-i6-release-prep`).
 - Next phase: none — I6 completes the plan; the owner publishes per DL-002.
 - Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
   fixtures; every commit requires a blocking extraction review
-  (`extraction-review-gate`); nothing is published — the owner publishes in
+  (`extraction-review-gate`) with a budget of at most 5 reviews per commit
+  (DL-011; the reviewer is told `Review N of 5`); nothing is published — the owner publishes in
   the order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
   (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only
   against fixture processes started by the tests. DL-003: the wine32 suite

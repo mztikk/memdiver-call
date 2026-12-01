@@ -12,9 +12,10 @@ No commit exists without a completed, independent review. Self-approval is not a
 1. **Repo gate green on the final tree** (fmt, clippy, tests, doc, Windows checks as the repo defines them). Save the command output summary to `reports/<task-id>/verification.txt`.
 2. Update `STATUS.md`. It records the *previous* commit's pushed SHA and review task id (a commit cannot contain its own SHA) and the current phase/task.
 3. `just snapshot <task-id>` (calls `scripts/review-snapshot.sh snapshot <task-id>`): stages every change, writes `reports/reviews/<task-id>.diff` (header with changed files, binary/lockfile hashes, dependency delta, unsafe delta, then the full diff), runs the secret scan, makes the file read-only and prints its SHA-256.
-4. Invoke the `extraction-reviewer` subagent with: the task id, the plan sections and phase/task ids in scope, the snapshot path, its SHA-256, and the path of `reports/<task-id>/verification.txt`. It has no shell and did not write the code.
-5. On `CHANGES_REQUIRED`: fix every BLOCKER and MAJOR, rerun the gates, regenerate the snapshot (`just snapshot <task-id>` again; it replaces the read-only file) and request a fresh review of the new diff. Repeat until `APPROVED`.
-6. MINOR findings are fixed or waived in writing.
+4. Invoke the `extraction-reviewer` subagent with: the task id, the plan sections and phase/task ids in scope, the snapshot path, its SHA-256, the path of `reports/<task-id>/verification.txt`, and the review count line `Review N of 5 (M left after this one)`; the last one says `This is review 5 of 5, your last. Report everything that matters now; there is no further round.` It has no shell and did not write the code.
+5. On `CHANGES_REQUIRED`: fix every BLOCKER and MAJOR, rerun the gates, regenerate the snapshot (`just snapshot <task-id>` again; it replaces the read-only file) and request a fresh review of the new diff. Repeat until `APPROVED` or the review budget below is spent.
+6. MINOR findings are fixed or waived in writing. With the budget this tight, prefer a written waiver over a confirmation round (reviews 4 and 5 are for BLOCKER/MAJOR only).
+
 7. Write `reports/reviews/<task-id>.md`:
 
 ```markdown
@@ -25,6 +26,7 @@ Diff SHA-256: <sha256 of the reviewed snapshot>
 Attestation: the committed diff equals the reviewed snapshot; only this record and the snapshot were added after approval
 Reviewer: extraction-reviewer
 Verdict: APPROVED
+Review rounds: <n> of 5
 Findings:
 - <severity> <file:line> - <issue> - disposition: fixed / waived (<reason>)
 Verification: <commands and results; what could not be run and why>
@@ -35,6 +37,16 @@ Waivers: <none or list>
 
 8. `git add reports/reviews/<task-id>.md` (the snapshot is already staged by the recipe), run `just snapshot-check <task-id>` (must print `ok`), verify `git show :reports/reviews/<task-id>.diff | sha256sum` equals the reviewed SHA, commit, push to `origin main`.
 9. Only the record, the snapshot and `reports/<task-id>/verification.txt` may be added after approval; anything else invalidates the review.
+
+## Review budget: max 5 reviews per commit
+
+The owner capped every commit at 5 reviews (DL-011); commits had been running 10-30.
+
+- One review is one reviewer dispatch that returns a verdict. A dispatch that returns no verdict (quota error, stall, refusal re-dispatched on another route) does not count; list it in the record.
+- Every dispatch carries the count line from step 4, so the reviewer knows what is left and can front-load what matters.
+- Review 1 is a full review. Before dispatching it, sweep your own diff: the hazard class of every fix, reconciled counts, claimed text present in the snapshot. Mechanical misses are what burn rounds. Rounds 2+ are scoped to the enumerated fixes plus "nothing else changed", and as the budget shrinks the reviewer reports only genuine defects in shipped behaviour or gate evidence.
+- If review 5 returns `CHANGES_REQUIRED`: STOP. No sixth review, no self-waiver of a BLOCKER or MAJOR, and nothing ships: the existing rule stands that a commit needs an `APPROVED` verdict. Report the open findings, the rounds used and a recommendation to the owner; the owner decides how to proceed (for example narrowing or splitting the change into a new task, which gets its own budget).
+- The review record carries `Review rounds: <n> of 5`.
 
 ## The very first commit of a repo
 

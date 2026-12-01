@@ -1,0 +1,41 @@
+Verification — gate-review-budget (process-only change, no Rust source touched)
+
+Starting tree: branch main, HEAD 0f5c9ef5879d214256921ffa50cb9b8d9fb4acbd,
+nine modified tracked files and nothing untracked before this record was
+added (session-observed `git status --short`: no pre-snapshot artifact).
+
+Changed files: AGENTS.md, STATUS.md, docs/extraction/DECISION_LOG.md,
+.agents/skills/extraction-review-gate/SKILL.md,
+.agents/skills/extraction-reviewer/SKILL.md,
+.agents/agents/extraction-reviewer.md, .claude/agents/extraction-reviewer.md,
+.omp/agents/extraction-reviewer.md, .kimi-code/agents/extraction-reviewer.md.
+Added: this file.
+
+1. `just check`                exit status: 0
+   (fmt-check, clippy --workspace --all-targets --all-features -D warnings,
+   cargo test --workspace, cargo test --workspace --doc, cargo doc -D
+   warnings). Summed `test result` lines from the log: 20 result lines,
+   134 passed, 0 failed, 0 ignored (unit/integration harnesses and doctest
+   suites combined). Run before review 1; only Markdown changed since.
+2. `just windows-check`        exit status: 0
+   (cargo check --workspace --all-targets for x86_64-pc-windows-gnu, then
+   i686-pc-windows-gnu; both targets reported `Finished`).
+3. `just windows-clippy`       exit status: 0
+   (cargo clippy ... -D warnings for both targets; both reported
+   `Finished`).
+   Cargo printed manifest warnings on every Windows run (unused
+   `workspace.package` fields `repository`/`description`; unused
+   dependencies `memdiver-call` in memdiver-call-tests and `memdiver-inject`
+   in memdiver-inject-tests). They are not compiler or clippy lints, do not
+   affect the exit status, and are in manifests this commit does not touch;
+   they were not introduced here.
+
+Not run: `just wine-test` and `just package`. No Rust source, manifest or
+lockfile changed (the diff is Markdown only). AGENTS.md lists them as
+release-shaped checks rather than per-commit gates.
+
+Gate-rule change: this commit changes the review gate (round cap). It is
+recorded in DL-011 and noted in STATUS.md before the snapshot. The reviewer's
+categories, severities and verdict rules are unchanged; after a failed
+review 5 nothing ships without APPROVED (the cap adds a stop, it does not add
+an exception).

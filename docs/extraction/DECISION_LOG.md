@@ -224,3 +224,35 @@ mechanism adaptations recorded here:
    `e_lfanew` puts the optional header beyond that window is rejected as
    malformed instead of falling back to a larger read (observed module
    headers use `e_lfanew` 0x80-0x100).
+
+## DL-011 — review budget: max 5 reviews per commit (owner rule)
+
+Plan section: extraction-review-gate (process rule); applies to every commit.
+
+Decision, set by the owner because commits had been taking 10-30 review
+rounds:
+
+1. Every commit gets at most 5 reviews. One review is one reviewer dispatch
+   that returns a verdict; a dispatch with no verdict does not count and is
+   listed in the record.
+2. Every dispatch tells the reviewer `Review N of 5 (M left after this one)`;
+   the last says it is the last and that everything that matters must be
+   reported now. The reviewer definitions carry the matching rule.
+3. Review 1 is a full review; later rounds are scoped to the enumerated
+   fixes. Reviews 4 and 5 are for BLOCKER/MAJOR only.
+4. If review 5 returns `CHANGES_REQUIRED`, the commit stops: no sixth review,
+   no self-waiver of a BLOCKER/MAJOR, and nothing ships, because the gate
+   still requires an `APPROVED` verdict. The open findings, the rounds used
+   and a recommendation go to the owner, who decides how to proceed (for
+   example narrowing or splitting the change into a new task with its own
+   budget).
+5. The review record carries `Review rounds: <n> of 5`.
+
+What does not change: the reviewer's checks, the severity rules, the
+requirement that every commit has an `APPROVED` record, and the snapshot
+attestation. This limits the number of rounds, not the bar for approval.
+
+Files changed: `.agents/skills/extraction-review-gate/SKILL.md`,
+`.agents/skills/extraction-reviewer/SKILL.md`, the reviewer definitions under
+`.agents/agents/`, `.claude/agents/`, `.omp/agents/` and `.kimi-code/agents/`,
+and `AGENTS.md`.

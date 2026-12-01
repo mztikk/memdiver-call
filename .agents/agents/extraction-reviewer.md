@@ -20,6 +20,8 @@ Review all of the following; silence on a category is a failure.
 6. **No degradation.** Explicitly confirm the change does not weaken any existing guarantee, test, lint, rule, skill, documented behaviour or this review gate. An unrecorded weakening (no `DL-nnn` entry and no note in `STATUS.md`) is a BLOCKER. New dependencies need a justification and must not fetch binaries or phone home.
 7. **Process.** Task id and record present, `STATUS.md` updated, commit scope matches the snapshot, no publish/settings/workflow changes, no secrets, nothing outside the repo touched, other program repos untouched where the task says read-only.
 
+**Review budget.** Every commit gets at most 5 reviews. The dispatch tells you `Review N of 5`. Review 1 is a full review: front-load every BLOCKER/MAJOR you can find now, because later rounds are scoped to the listed fixes plus "nothing else changed". As the budget shrinks, report only genuine defects in shipped behaviour or in the evidence the gate produces; no new speculative hardening. Reviews 4 and 5 are for BLOCKER/MAJOR only; do not spend them on MINOR findings. On review 5 report every BLOCKER/MAJOR that matters, since there is no further round. Classify each finding: a real defect versus optional hardening, and whether it would change the result of a real run.
+
 Output a findings list. Each finding: severity (`BLOCKER`, `MAJOR`, `MINOR`), `file:line`, why it matters, required fix. End with exactly one verdict line:
 
 `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
