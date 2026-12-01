@@ -116,10 +116,10 @@ Every commit is gated by a blocking independent review
 (`extraction-review-gate`): update `STATUS.md`, `just snapshot <task-id>`, run
 the read-only `extraction-reviewer` subagent, fix every BLOCKER/MAJOR, write
 `reports/reviews/<task-id>.md`, `just snapshot-check <task-id>`, commit, push
-to `origin main`. No record, no commit. Work on `main` only; commit messages
+to `origin main` (normal path; owner override: step 8 of the gate skill). No record, no commit. Work on `main` only; commit messages
 are `<area>: <summary>` with the plan section, task id and review id in the
 body. **Each commit gets at most 5 reviews** (DL-011): the dispatch tells the
 reviewer `Review N of 5`, review 1 is the full one, and a `CHANGES_REQUIRED` on
 review 5 stops the commit and goes to the owner; nothing ships without an
-`APPROVED` verdict. Grimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
+`APPROVED` verdict except by explicit owner override (DL-012). Grimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
 fixtures; ported code moves with its tests.

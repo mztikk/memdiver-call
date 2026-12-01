@@ -1,10 +1,11 @@
 # Extraction status
 
-- Previous pushed commit: `0f5c9ef` (`inject: prepare the 0.4.0 releases`).
-- Previous review task: `inj-i6-release-prep` (APPROVED, second snapshot).
-- Current task: `gate-review-budget` — process-only change, no code: the
-  owner's cap of 5 reviews per commit (DL-011) in the gate skill, the
-  reviewer definitions, `AGENTS.md` and the decision log.
+- Previous pushed commit: `3096e9c` (`gate: cap every commit at 5 reviews`).
+- Previous review task: `gate-review-budget`.
+- Current task: `gate-review-lean` — process-only change, no code: drop the
+  written-evidence layer from the review gate and tell the reviewer to report
+  only concrete defects (DL-012), in the gate skill, the reviewer definitions,
+  `AGENTS.md` and the decision log.
 - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
@@ -13,7 +14,8 @@
 - Active constraints: `~/repos/grimoire` and `~/repos/memdiver` are read-only
   fixtures; every commit requires a blocking extraction review
   (`extraction-review-gate`) with a budget of at most 5 reviews per commit
-  (DL-011; the reviewer is told `Review N of 5`); nothing is published — the owner publishes in
+  (DL-011; the reviewer is told `Review N of 5`), no written-evidence layer and a
+  reviewer that reports only concrete defects (DL-012); nothing is published — the owner publishes in
   the order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
   (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only
   against fixture processes started by the tests. DL-003: the wine32 suite

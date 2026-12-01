@@ -256,3 +256,13 @@ Files changed: `.agents/skills/extraction-review-gate/SKILL.md`,
 `.agents/skills/extraction-reviewer/SKILL.md`, the reviewer definitions under
 `.agents/agents/`, `.claude/agents/`, `.omp/agents/` and `.kimi-code/agents/`,
 and `AGENTS.md`.
+
+## DL-012 — evidence layer dropped from the review gate
+
+1. Owner decision: the written-evidence layer of the review gate cost more review rounds than it prevented defects (reviews of this repo's gate commits were mostly about verification files, logs, records, wording and host noise). Same change as hookrys DL-013.
+2. The implementer runs the repo gate and states in the commit body what was run and what could not be run. No `verification.txt`, `just-*.log`, `round-<n>.md` or attestation files are required or reviewed. Port tasks still write the parity list the migration skill requires (`reports/<task-id>/parity.md`); the reviewer uses it only to check that the port is complete, not for wording. The review record is short: snapshot hash, review rounds, verdict, findings with dispositions.
+3. The reviewer reports BLOCKER or MAJOR only for a concrete defect in shipped behaviour, a safety invariant or a check that would pass wrongly. It ignores records, `STATUS.md`, decision-log wording and host noise such as the Wine/Mesa RADV Vulkan notice, and says n/a for categories that do not apply ('silence on a category is a failure' is removed). Later reviews get the fix list plus the earlier BLOCKER/MAJOR findings with their dispositions and verify those.
+4. Gate step 8 now has a normal path (snapshot-check plus the reviewed-hash comparison, unchanged in strength) and an explicit owner-override path: only after the owner explicitly says to ship it, the decision-log entry comes first, the final tree is staged, the repo gate (`just check` and `just ci`) and the secret-scan regex of `scripts/review-snapshot.sh` are run on exactly that staged tree, and the record keeps the last reviewer verdict and dispatched hash with waived findings marked `waived by owner`; no snapshot file is needed. This adds the owner override that DL-011 left undefined. A completed review always counts toward the cap even if a later change supersedes its approval.
+5. Unchanged: independent read-only review of every commit, the 5-review cap (DL-011), BLOCKER/MAJOR block approval, and the AGENTS.md invariants.
+6. Files changed: `.agents/skills/extraction-review-gate/SKILL.md`, `.agents/skills/extraction-reviewer/SKILL.md`, the four `extraction-reviewer.md` agent files (`.agents/`, `.claude/`, `.omp/`, `.kimi-code/`), `docs/extraction/DECISION_LOG.md`, `STATUS.md` and `AGENTS.md` (one sentence)
+7. Existing files under `reports/` stay as history. Reversible by reverting this change.
