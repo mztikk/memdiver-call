@@ -1,11 +1,16 @@
 # Extraction status
 
-- Previous pushed commit: `3096e9c` (`gate: cap every commit at 5 reviews`).
-- Previous review task: `gate-review-budget`.
-- Current task: `gate-review-lean` — process-only change, no code: drop the
-  written-evidence layer from the review gate and tell the reviewer to report
-  only concrete defects (DL-012), in the gate skill, the reviewer definitions,
-  `AGENTS.md` and the decision log.
+- Previous pushed commit: `1bdc815`
+  (`gate: drop the evidence layer from the review gate (DL-012)`).
+- Previous review task: `gate-review-lean`.
+- Current task: `call-wine-undispatched-exception` — memdiver-call fix, outside
+  the I0–I6 phases: the shared `wait_for_breakpoint` now fast-fails a remote
+  call whose target code raises a fault the runtime cannot dispatch while the
+  thread is held (the Wine-under-hooks SIGSEGV loop) with the new additive
+  `CallStatus::UndispatchedException(signal)`, instead of grinding to
+  `MAX_SIGNAL_STOPS` and reporting a bare `Signal`. Fast-fail only; the deferred
+  hand-back-to-Wine-and-retry design is recorded in
+  `docs/wine-undispatched-exception.md`.
 - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),

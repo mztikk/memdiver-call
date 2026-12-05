@@ -64,6 +64,16 @@ const MAX_EARLY_BREAKPOINT_STOPS: usize = 4096;
 /// forever.
 const MAX_SIGNAL_STOPS: usize = 1024;
 
+/// Upper bound on identical fault-signal stops before the call is declared
+/// wedged on an undispatched exception.
+///
+/// A fault that the target resolves advances the instruction pointer within a
+/// delivery or two; this many identical faults at the same instruction mean
+/// forwarding cannot clear it, so the call is failed with
+/// [`CallStatus::UndispatchedException`] rather than grinding to
+/// [`MAX_SIGNAL_STOPS`] and returning a bare signal.
+const MAX_FAULT_REPEATS: usize = 16;
+
 /// Upper bound for the user xstate area this backend is willing to allocate.
 ///
 /// The architectural xstate area is currently below 11 KiB (AMX); 64 KiB leaves
@@ -443,6 +453,59 @@ pub(crate) fn wait_for_initial_stop(tid: libc::pid_t) -> Result<(), SysError> {
     }
 }
 
+/// Returns `true` for the signals that stand in for a CPU or Windows exception.
+///
+/// These are the synchronous faults a called function can raise. A fault that
+/// keeps recurring at the same instruction is not being resolved by forwarding
+/// it, so it is treated differently from a one-off or benign signal.
+fn is_fault_signal(signal: libc::c_int) -> bool {
+    signal == libc::SIGSEGV
+        || signal == libc::SIGBUS
+        || signal == libc::SIGILL
+        || signal == libc::SIGFPE
+}
+
+/// Tracks consecutive identical fault-signal stops within one call wait.
+///
+/// A fault the target resolves makes progress: it either advances the
+/// instruction pointer, or — for a probe loop that re-executes one instruction,
+/// such as a `__chkstk` stack probe or any other demand-commit scheme —
+/// advances the faulting address while the instruction pointer stays put. Only
+/// a fault that recurs with the same signal at the same instruction *and* the
+/// same faulting address is making no progress; after [`MAX_FAULT_REPEATS`]
+/// such identical stops the wait gives up with
+/// [`CallStatus::UndispatchedException`] instead of forwarding the fault up to
+/// [`MAX_SIGNAL_STOPS`] times and reporting a bare signal.
+#[derive(Default)]
+struct FaultTracker {
+    last: Option<(libc::c_int, u64, u64)>,
+    repeats: usize,
+}
+
+impl FaultTracker {
+    /// Records a fault that stopped at `rip` accessing `address`, and returns
+    /// `true` once the same fault has recurred unchanged past
+    /// [`MAX_FAULT_REPEATS`]. A different signal, instruction, or faulting
+    /// address is progress and starts a new run.
+    fn is_wedged(&mut self, signal: libc::c_int, rip: u64, address: u64) -> bool {
+        let key = (signal, rip, address);
+        if self.last == Some(key) {
+            self.repeats = self.repeats.saturating_add(1);
+        } else {
+            self.last = Some(key);
+            self.repeats = 1;
+        }
+        self.repeats > MAX_FAULT_REPEATS
+    }
+
+    /// Clears the tracker after a forwarded non-fault signal, so only an
+    /// uninterrupted run of identical faults wedges a call.
+    fn reset(&mut self) {
+        self.last = None;
+        self.repeats = 0;
+    }
+}
+
 /// Waits for the hardware breakpoint at the interrupted instruction.
 ///
 /// `frame` is the address of the synthetic return address. A real return has
@@ -459,6 +522,7 @@ pub(crate) fn wait_for_breakpoint(
 ) -> Result<(), SysError> {
     let mut forwarded = 0usize;
     let mut early = 0usize;
+    let mut faults = FaultTracker::default();
     loop {
         let mut status: libc::c_int = 0;
         // SAFETY: `status` is a valid, writable `c_int`; `tid` is the traced
@@ -498,6 +562,33 @@ pub(crate) fn wait_for_breakpoint(
             // signal-delivery stop; forwarding it would either re-stop the
             // tracee or inject a real SIGTRAP. Abort so the restore path runs.
             return Err(SysError::CallFailed(CallStatus::Signal(signal)));
+        }
+        // A fault that keeps recurring unchanged — same signal, same
+        // instruction, same faulting address — is not being resolved by
+        // forwarding it, and the call will never reach the return breakpoint.
+        // Fail fast with a status that names the cause rather than grinding to
+        // `MAX_SIGNAL_STOPS` and reporting a bare signal. The most common cause
+        // is calling into a Wine client whose exceptions the runtime must
+        // dispatch through `ptrace` while this library holds the thread (see
+        // `CallStatus::UndispatchedException`). The faulting address is part of
+        // the identity so a probe loop whose address advances under one fixed
+        // instruction (a `__chkstk`-style stack probe, say) is seen as progress
+        // and forwarded as before, not mistaken for a wedged exception.
+        if is_fault_signal(signal) {
+            let rip = get_registers(tid)?.rip;
+            let info = get_siginfo(tid)?;
+            // SAFETY: `info` is a `siginfo_t` filled by a successful
+            // PTRACE_GETSIGINFO on a fault-signal stop (`is_fault_signal`
+            // holds), so the kernel populated the sigfault fields and
+            // `si_addr` reads the faulting-address member of the union.
+            let address = unsafe { info.si_addr() } as u64;
+            if faults.is_wedged(signal, rip, address) {
+                return Err(SysError::CallFailed(CallStatus::UndispatchedException(
+                    signal,
+                )));
+            }
+        } else {
+            faults.reset();
         }
         // Forward signal-delivery stops to the target. A signal that repeats
         // forever must not hang the caller.
@@ -1058,5 +1149,78 @@ mod tests {
         assert_eq!(debug_register_offset(3), DEBUG_REGISTER_BASE + 24);
         assert_eq!(DR6_OFFSET, DEBUG_REGISTER_BASE + 48);
         assert_eq!(DR7_OFFSET, DEBUG_REGISTER_BASE + 56);
+    }
+
+    #[test]
+    fn only_synchronous_faults_count_as_faults() {
+        assert!(is_fault_signal(libc::SIGSEGV));
+        assert!(is_fault_signal(libc::SIGBUS));
+        assert!(is_fault_signal(libc::SIGILL));
+        assert!(is_fault_signal(libc::SIGFPE));
+        assert!(!is_fault_signal(libc::SIGTRAP));
+        assert!(!is_fault_signal(libc::SIGALRM));
+        assert!(!is_fault_signal(libc::SIGCHLD));
+        assert!(!is_fault_signal(libc::SIGWINCH));
+    }
+
+    #[test]
+    fn a_fault_repeating_unchanged_wedges_the_call() {
+        let mut tracker = FaultTracker::default();
+        // The first `MAX_FAULT_REPEATS` identical stops are tolerated so a
+        // fault the target resolves in a delivery or two is not misreported.
+        for _ in 0..MAX_FAULT_REPEATS {
+            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
+        }
+        assert!(tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
+    }
+
+    #[test]
+    fn an_advancing_fault_address_is_progress() {
+        // A probe loop (for example `__chkstk`) faults at one fixed instruction
+        // while the faulting address walks the stack a page at a time. Each
+        // page is committed and resolved, so no matter how many pages it
+        // touches this must never be mistaken for a wedged, undispatched
+        // exception.
+        let mut tracker = FaultTracker::default();
+        let mut address = 0x20_0000u64;
+        for _ in 0..MAX_FAULT_REPEATS * 4 {
+            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, address));
+            address -= 0x1000;
+        }
+    }
+
+    #[test]
+    fn a_different_instruction_resets_the_run() {
+        let mut tracker = FaultTracker::default();
+        for _ in 0..MAX_FAULT_REPEATS {
+            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
+        }
+        // A fault at a different instruction is progress: the run of identical
+        // faults is broken and the count starts over.
+        assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4020, 0x9000));
+        for _ in 0..MAX_FAULT_REPEATS - 1 {
+            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4020, 0x9000));
+        }
+        assert!(tracker.is_wedged(libc::SIGSEGV, 0x4020, 0x9000));
+    }
+
+    #[test]
+    fn a_different_fault_signal_resets_the_run() {
+        let mut tracker = FaultTracker::default();
+        for _ in 0..MAX_FAULT_REPEATS {
+            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
+        }
+        // Same instruction and address, different signal: not the same fault.
+        assert!(!tracker.is_wedged(libc::SIGBUS, 0x4010, 0x9000));
+    }
+
+    #[test]
+    fn an_explicit_reset_clears_the_run() {
+        let mut tracker = FaultTracker::default();
+        for _ in 0..MAX_FAULT_REPEATS {
+            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
+        }
+        tracker.reset();
+        assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
     }
 }

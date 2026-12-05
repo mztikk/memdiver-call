@@ -56,6 +56,19 @@ pub enum CallStatus {
     /// This happens when the called function terminates its own thread instead
     /// of returning through the stub.
     NoCompletion,
+    /// The called code raised a fault that was never dispatched, so the call
+    /// never returned.
+    ///
+    /// The thread stopped with this signal and kept faulting at the same
+    /// instruction, the signature of a called function that raised a CPU or
+    /// Windows exception which nothing could handle while this library held the
+    /// thread. It is most common under Wine: once a tool has made Wine service
+    /// a thread's debug registers through `ptrace` (for example by reading its
+    /// debug-register context), Wine must `ptrace`-attach the thread to
+    /// dispatch an exception, and it cannot do that while the call holds the
+    /// thread. Issue the call before such hooks are installed, or from a thread
+    /// the runtime is not servicing.
+    UndispatchedException(i32),
     /// The platform mechanism reported a status this version does not know.
     ///
     /// The enum is non-exhaustive; new platform statuses are added without a
@@ -82,6 +95,11 @@ impl fmt::Display for CallStatus {
             Self::NoCompletion => {
                 f.write_str("the remote thread returned but never reported completion")
             }
+            Self::UndispatchedException(signal) => write!(
+                f,
+                "the called code raised a fault (signal {signal}) that was never dispatched; \
+                 under Wine, issue the call before the client installs its hooks"
+            ),
             Self::Other => f.write_str("the platform reported an unrecognized call status"),
         }
     }
@@ -287,6 +305,9 @@ pub(crate) fn status_from_sys(status: memdiver_call_sys::CallStatus) -> CallStat
         memdiver_call_sys::CallStatus::Signal(signal) => CallStatus::Signal(signal),
         memdiver_call_sys::CallStatus::Exited => CallStatus::Exited,
         memdiver_call_sys::CallStatus::NoCompletion => CallStatus::NoCompletion,
+        memdiver_call_sys::CallStatus::UndispatchedException(signal) => {
+            CallStatus::UndispatchedException(signal)
+        }
         _ => CallStatus::Other,
     }
 }
@@ -336,6 +357,15 @@ mod tests {
         assert!(CallStatus::Signal(11).to_string().contains("11"));
         assert!(CallStatus::Exited.to_string().contains("exited"));
         assert!(CallStatus::NoCompletion.to_string().contains("completion"));
+        let undispatched = CallStatus::UndispatchedException(11).to_string();
+        assert!(undispatched.contains("11"), "{undispatched}");
+        assert!(undispatched.contains("Wine"), "{undispatched}");
         assert!(CallStatus::Other.to_string().contains("unrecognized"));
+    }
+
+    #[test]
+    fn an_undispatched_exception_maps_through_from_the_mechanism() {
+        let status = status_from_sys(memdiver_call_sys::CallStatus::UndispatchedException(11));
+        assert_eq!(status, CallStatus::UndispatchedException(11));
     }
 }

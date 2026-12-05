@@ -1,0 +1,557 @@
+# review snapshot: call-wine-undispatched-exception
+# base commit: 1bdc815c7c3fed7446faf0d532b1db488be1b7df
+# branch: main
+
+## changed files (status)
+M	STATUS.md
+A	docs/wine-undispatched-exception.md
+M	memdiver-call-sys/src/error.rs
+M	memdiver-call-sys/src/linux.rs
+M	memdiver-call/src/error.rs
+
+## binaries and lockfiles (sha256 of the staged blob)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
+(none)
+
+## unsafe delta (added/removed lines mentioning unsafe)
++            let address = unsafe { info.si_addr() } as u64;
+
+### BEGIN DIFF
+diff --git a/STATUS.md b/STATUS.md
+index 2762b00..e1fd13e 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,11 +1,16 @@
+ # Extraction status
+ 
+-- Previous pushed commit: `3096e9c` (`gate: cap every commit at 5 reviews`).
+-- Previous review task: `gate-review-budget`.
+-- Current task: `gate-review-lean` — process-only change, no code: drop the
+-  written-evidence layer from the review gate and tell the reviewer to report
+-  only concrete defects (DL-012), in the gate skill, the reviewer definitions,
+-  `AGENTS.md` and the decision log.
++- Previous pushed commit: `1bdc815`
++  (`gate: drop the evidence layer from the review gate (DL-012)`).
++- Previous review task: `gate-review-lean`.
++- Current task: `call-wine-undispatched-exception` — memdiver-call fix, outside
++  the I0–I6 phases: the shared `wait_for_breakpoint` now fast-fails a remote
++  call whose target code raises a fault the runtime cannot dispatch while the
++  thread is held (the Wine-under-hooks SIGSEGV loop) with the new additive
++  `CallStatus::UndispatchedException(signal)`, instead of grinding to
++  `MAX_SIGNAL_STOPS` and reporting a bare `Signal`. Fast-fail only; the deferred
++  hand-back-to-Wine-and-retry design is recorded in
++  `docs/wine-undispatched-exception.md`.
+ - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
+   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
+   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
+diff --git a/docs/wine-undispatched-exception.md b/docs/wine-undispatched-exception.md
+new file mode 100644
+index 0000000..55f3d7f
+--- /dev/null
++++ b/docs/wine-undispatched-exception.md
+@@ -0,0 +1,186 @@
++# Undispatched exceptions during a held remote call (Wine)
++
++Status: the **precise fast-fail** below is shipped. The **hand-back-and-retry**
++design in the second half is **deferred**, recorded here as a reference in case
++a future caller needs a remote call to *succeed* even when the called code
++raises an exception while the thread is held.
++
++## Symptom
++
++A remote call into a Wine-hosted client intermittently fails with
++`CallStatus::Signal(11)` (SIGSEGV). It happens only *after* a tool has
++installed hooks in the client, and only for calls whose target code raises a
++Windows exception. The same call passes before the hooks are installed, and a
++call that raises no exception passes either way.
++
++The observed trigger in the field was a game's sound library (Miles) naming its
++new stream thread right after `ShenlongInitialize` — i.e. a `RaiseException`
++during init — which is why it looked timing-dependent.
++
++## Root cause
++
++The Linux backend holds the target thread for the whole call:
++`attach_thread` (`memdiver-call-sys/src/linux.rs`) takes it with
++`PTRACE_SEIZE` + `PTRACE_INTERRUPT` and keeps it through redirect → run →
++return-breakpoint → restore → detach. A Linux thread has exactly one ptracer.
++
++Once a tool reads a thread's debug-register context under Wine (for example a
++hook installer that suspends each thread and calls `GetThreadContext` with
++`CONTEXT_DEBUG_REGISTERS`), Wine's server starts servicing that thread's debug
++registers through its own `ptrace`. From then on, dispatching a Windows
++exception on that thread needs the server to `ptrace`-attach it.
++
++During our call the thread is already seized by us, so the server's attach
++fails. Wine dispatches the exception with empty thread state, the thread
++faults, and it keeps faulting. The wait loop in `wait_for_breakpoint` forwards
++the signal (`PTRACE_CONT` with the signal) and re-waits, up to
++`MAX_SIGNAL_STOPS` (1024) times, then returns `CallFailed(Signal(11))`.
++
++Before the hooks exist there is no server-managed debug state, so Wine
++dispatches the exception in-process and our hold is harmless. That is why it is
++init-gated and looked intermittent.
++
++This was a deliberate v1 signal policy (`docs/investigation.md` §5.5: forward
++non-breakpoint signals, report the call as failed if the target dies). It did
++not anticipate a *cooperating* runtime that needs `ptrace` of its own.
++
++Both backends share the failure point: the native 64-bit path
++(`linux::run` → `execute` → `wait_for_breakpoint`) and the Wine 32-bit path
++(`wine32::run` → `wait_for_breakpoint`). A 64-bit Windows game under Wine is a
++native Linux `x86_64` process, so it uses the native path; the 32-bit path is
++used for 32-bit PEs. The fix location is the shared `wait_for_breakpoint`.
++
++## Shipped fix — precise fast-fail
++
++`wait_for_breakpoint` now distinguishes a *fault* signal
++(`SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE`) that keeps recurring **unchanged** from an
++ordinary forwarded signal. A `FaultTracker` counts consecutive identical
++`(signal, rip, fault address)` stops; after `MAX_FAULT_REPEATS` (16) the call
++fails with the new `CallStatus::UndispatchedException(signal)` instead of
++grinding to `MAX_SIGNAL_STOPS` and returning a bare `Signal`.
++
++The faulting address is part of the identity for a reason. A fault the target
++*resolves* makes progress, but not always by advancing `rip`: a probe loop that
++re-executes one instruction — a `__chkstk` stack probe, or any demand-commit /
++guard-page / write-barrier scheme — faults repeatedly at a *fixed* instruction
++while the faulting *address* walks forward, each fault committed in-process by
++the runtime with no non-fault stop in between to reset the run. Keying on `rip`
++alone would mistake that for a wedged exception and wrongly fail a call that
++commits 17+ pages at once. Keying on the address as well, the distinction keeps
++this sound:
++
++* A fault the target *resolves* advances either `rip` or the faulting address
++  within a delivery or two, so the run of identical stops breaks and the count
++  resets — the call proceeds exactly as before.
++* A fault that *kills* the target is reported as `Exited` as before (the next
++  wait is `WIFSIGNALED`).
++* Only a fault wedged at one instruction *and* one address — the
++  undispatched-exception signature, including Wine's empty-state dispatch that
++  re-derefs the same bad pointer — is converted, and faster.
++* Any fault loop whose instruction or address advances still falls back to the
++  `MAX_SIGNAL_STOPS` cap and a generic `Signal`, exactly as before this change,
++  so termination is still guaranteed and no working call is narrowed.
++
++On this failure the call is abandoned: the saved registers, FP state and debug
++registers are restored and the thread is detached with signal 0, putting it
++back where it was interrupted. The pending fault is discarded rather than
++delivered (`deliver_on_detach` returns 0 for this status), because delivering
++it would re-fault the thread we just reset. The callee's own memory side
++effects before the fault cannot be undone — that is inherent to any failed
++call and already documented on `RemoteCaller::call`.
++
++The new status carries the signal and, in its `Display`, names the Wine cause
++and the workaround: **issue the call before the client installs its hooks, or
++from a thread the runtime is not servicing.** It is added to both
++`memdiver_call_sys::CallStatus` and `memdiver_call::CallStatus` (both
++`#[non_exhaustive]`, so this is an additive change).
++
++What the fast-fail does **not** do: it does not make such a call *succeed*. If a
++caller ever needs a remote call to run to completion even though the called
++code raises an exception while the thread is held, that requires the deferred
++design below.
++
++## Deferred design — hand the thread back to Wine and retry
++
++The only way to let Wine dispatch the exception is to stop being the thread's
++ptracer for the duration of the dispatch, then resume the call. This was
++considered and deferred because it is racy by this crate's standards and cannot
++be reproduced or verified in this repo's Wine harness (it needs the
++hook-induced "Wine manages debug regs via ptrace" state plus an
++exception-raising call, and the behavior is Wine-version dependent). It is
++written down here so a future implementer starts from the analysis, not from
++scratch.
++
++### Shape
++
++Make it **opt-in** via a new `CallOptions` flag (for example
++`with_wine_exception_handoff(true)`), off by default, so native non-Wine
++callers keep the current, sound behavior. Only a caller that knowingly targets
++a hooked Wine client turns it on.
++
++In `wait_for_breakpoint`, when `FaultTracker` reports a wedged fault *and* the
++hand-off is enabled, instead of failing:
++
++1. `PTRACE_DETACH` the thread, delivering the fault signal, so Wine's server
++   can `ptrace`-attach it and dispatch the exception. The thread keeps running
++   our redirected call; our hardware return-breakpoint stays armed in its debug
++   registers.
++2. Wait for Wine to dispatch and resolve the exception. There is no clean event
++   to wait on from outside the ptrace relationship, so this is a bounded
++   sleep/poll — a heuristic, not a signal.
++3. `PTRACE_SEIZE` + `PTRACE_INTERRUPT` to re-attach, re-read the thread state,
++   and resume waiting for the return-breakpoint. Re-arm the breakpoint if it
++   was lost.
++4. Bound the number of hand-offs per call; on exhaustion fall back to
++   `UndispatchedException`.
++
++### Why it is unsound as described (the hard parts)
++
++* **Return-while-detached.** The whole mechanism relies on holding the thread
++  continuously so the saved state can be restored the instant the callee
++  returns to our breakpoint. While detached we cannot observe the return. In
++  practice the callee must finish dispatching its own exception before it can
++  run on and return, so the window is small — but it is not provably closed,
++  especially if the exception is near the callee's return.
++* **Debug-register clobber.** Our return-breakpoint lives in the thread's debug
++  registers, which we set behind Wine's back via raw `ptrace`. When Wine's
++  server does its context save/restore around the exception, it may overwrite
++  the debug registers with its own cached (likely all-zero) set, dropping our
++  breakpoint. Whether it does is Wine-version dependent. If it does, after
++  re-attach we must detect that the breakpoint is gone and either re-arm it (if
++  the callee has not yet returned) or detect that the callee already returned
++  (RIP at the saved interrupted instruction, RSP above the frame) and treat
++  that as completion.
++* **Re-seize timing.** Detach too briefly and Wine's server never gets its turn
++  to attach (we are back to blocking it). Sleep too long and the callee may run
++  past our breakpoint into the original code with our fake frame still in play —
++  catastrophic, because the original register state is only restored by us.
++
++### What a sound version probably needs
++
++* A completion signal that survives a detach — e.g. a return address pointing
++  at a guarded (non-executable) page so the return itself faults predictably,
++  rather than a hardware breakpoint Wine can clear. This trades one fault for
++  another but one we fully control. (The crate's current rule is "never write
++  to target code"; a guard-page return address does not write code, but it does
++  change the completion mechanism.)
++* Or genuine cooperation with Wine's debugger protocol instead of raw `ptrace`
++  — effectively a second backend, out of scope for v1.
++
++### Verification
++
++This cannot be verified in-repo. A faithful regression needs a live Wine
++process forced into the server-managed-debug-register state (an auxiliary
++process doing suspend + `GetThreadContext(CONTEXT_DEBUG_REGISTERS)` on the
++target thread) and a fixture function that raises and handles a Windows
++exception mid-call, pinned to a known Wine version. The realistic path is: ship
++the opt-in flag and have the downstream consumer (Runeforge) verify against the
++real target, treating the feature as experimental until it has.
++
++## Pointers
++
++* `memdiver-call-sys/src/linux.rs` — `wait_for_breakpoint`, `FaultTracker`,
++  `is_fault_signal`, `MAX_FAULT_REPEATS`, `deliver_on_detach`.
++* `memdiver-call-sys/src/error.rs` and `memdiver-call/src/error.rs` —
++  `CallStatus::UndispatchedException` and its mapping.
++* `docs/investigation.md` §5.5 — the original v1 signal policy this refines.
+diff --git a/memdiver-call-sys/src/error.rs b/memdiver-call-sys/src/error.rs
+index d714428..ce0f33f 100644
+--- a/memdiver-call-sys/src/error.rs
++++ b/memdiver-call-sys/src/error.rs
+@@ -44,6 +44,19 @@ pub enum CallStatus {
+     /// example with `ExitThread`) instead of returning through the stub, so
+     /// stale or zeroed result memory must not be trusted.
+     NoCompletion,
++    /// The called code raised a fault that was never dispatched, so the thread
++    /// never returned to the breakpoint.
++    ///
++    /// The thread stopped with this signal and kept faulting at the same
++    /// instruction. That is the signature of a called function that raised a
++    /// CPU or Windows exception which nothing could handle while this library
++    /// held the thread. It is most common under Wine: once a tool has made
++    /// Wine service a thread's debug registers through `ptrace` (for example by
++    /// reading its debug-register context), Wine must `ptrace`-attach the
++    /// thread to dispatch an exception, and it cannot do that while the call
++    /// holds the thread with `PTRACE_SEIZE`. Issue the call before such hooks
++    /// are installed, or from a thread the runtime is not servicing.
++    UndispatchedException(i32),
+ }
+ 
+ impl fmt::Display for CallStatus {
+@@ -65,6 +78,12 @@ impl fmt::Display for CallStatus {
+             Self::NoCompletion => {
+                 f.write_str("the remote thread returned but never reported completion")
+             }
++            Self::UndispatchedException(signal) => write!(
++                f,
++                "the called code raised a fault (signal {signal}) that was never dispatched and \
++                 never returned to the breakpoint; under Wine, issue the call before the client \
++                 installs its hooks"
++            ),
+         }
+     }
+ }
+@@ -217,3 +236,16 @@ impl StdError for SysError {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn undispatched_exception_names_the_signal_and_a_hint() {
++        let text = CallStatus::UndispatchedException(11).to_string();
++        assert!(text.contains("11"), "{text}");
++        assert!(text.contains("never dispatched"), "{text}");
++        assert!(text.contains("Wine"), "{text}");
++    }
++}
+diff --git a/memdiver-call-sys/src/linux.rs b/memdiver-call-sys/src/linux.rs
+index 091a6a9..2f00fbe 100644
+--- a/memdiver-call-sys/src/linux.rs
++++ b/memdiver-call-sys/src/linux.rs
+@@ -64,6 +64,16 @@ const MAX_EARLY_BREAKPOINT_STOPS: usize = 4096;
+ /// forever.
+ const MAX_SIGNAL_STOPS: usize = 1024;
+ 
++/// Upper bound on identical fault-signal stops before the call is declared
++/// wedged on an undispatched exception.
++///
++/// A fault that the target resolves advances the instruction pointer within a
++/// delivery or two; this many identical faults at the same instruction mean
++/// forwarding cannot clear it, so the call is failed with
++/// [`CallStatus::UndispatchedException`] rather than grinding to
++/// [`MAX_SIGNAL_STOPS`] and returning a bare signal.
++const MAX_FAULT_REPEATS: usize = 16;
++
+ /// Upper bound for the user xstate area this backend is willing to allocate.
+ ///
+ /// The architectural xstate area is currently below 11 KiB (AMX); 64 KiB leaves
+@@ -443,6 +453,59 @@ pub(crate) fn wait_for_initial_stop(tid: libc::pid_t) -> Result<(), SysError> {
+     }
+ }
+ 
++/// Returns `true` for the signals that stand in for a CPU or Windows exception.
++///
++/// These are the synchronous faults a called function can raise. A fault that
++/// keeps recurring at the same instruction is not being resolved by forwarding
++/// it, so it is treated differently from a one-off or benign signal.
++fn is_fault_signal(signal: libc::c_int) -> bool {
++    signal == libc::SIGSEGV
++        || signal == libc::SIGBUS
++        || signal == libc::SIGILL
++        || signal == libc::SIGFPE
++}
++
++/// Tracks consecutive identical fault-signal stops within one call wait.
++///
++/// A fault the target resolves makes progress: it either advances the
++/// instruction pointer, or — for a probe loop that re-executes one instruction,
++/// such as a `__chkstk` stack probe or any other demand-commit scheme —
++/// advances the faulting address while the instruction pointer stays put. Only
++/// a fault that recurs with the same signal at the same instruction *and* the
++/// same faulting address is making no progress; after [`MAX_FAULT_REPEATS`]
++/// such identical stops the wait gives up with
++/// [`CallStatus::UndispatchedException`] instead of forwarding the fault up to
++/// [`MAX_SIGNAL_STOPS`] times and reporting a bare signal.
++#[derive(Default)]
++struct FaultTracker {
++    last: Option<(libc::c_int, u64, u64)>,
++    repeats: usize,
++}
++
++impl FaultTracker {
++    /// Records a fault that stopped at `rip` accessing `address`, and returns
++    /// `true` once the same fault has recurred unchanged past
++    /// [`MAX_FAULT_REPEATS`]. A different signal, instruction, or faulting
++    /// address is progress and starts a new run.
++    fn is_wedged(&mut self, signal: libc::c_int, rip: u64, address: u64) -> bool {
++        let key = (signal, rip, address);
++        if self.last == Some(key) {
++            self.repeats = self.repeats.saturating_add(1);
++        } else {
++            self.last = Some(key);
++            self.repeats = 1;
++        }
++        self.repeats > MAX_FAULT_REPEATS
++    }
++
++    /// Clears the tracker after a forwarded non-fault signal, so only an
++    /// uninterrupted run of identical faults wedges a call.
++    fn reset(&mut self) {
++        self.last = None;
++        self.repeats = 0;
++    }
++}
++
+ /// Waits for the hardware breakpoint at the interrupted instruction.
+ ///
+ /// `frame` is the address of the synthetic return address. A real return has
+@@ -459,6 +522,7 @@ pub(crate) fn wait_for_breakpoint(
+ ) -> Result<(), SysError> {
+     let mut forwarded = 0usize;
+     let mut early = 0usize;
++    let mut faults = FaultTracker::default();
+     loop {
+         let mut status: libc::c_int = 0;
+         // SAFETY: `status` is a valid, writable `c_int`; `tid` is the traced
+@@ -499,6 +563,33 @@ pub(crate) fn wait_for_breakpoint(
+             // tracee or inject a real SIGTRAP. Abort so the restore path runs.
+             return Err(SysError::CallFailed(CallStatus::Signal(signal)));
+         }
++        // A fault that keeps recurring unchanged — same signal, same
++        // instruction, same faulting address — is not being resolved by
++        // forwarding it, and the call will never reach the return breakpoint.
++        // Fail fast with a status that names the cause rather than grinding to
++        // `MAX_SIGNAL_STOPS` and reporting a bare signal. The most common cause
++        // is calling into a Wine client whose exceptions the runtime must
++        // dispatch through `ptrace` while this library holds the thread (see
++        // `CallStatus::UndispatchedException`). The faulting address is part of
++        // the identity so a probe loop whose address advances under one fixed
++        // instruction (a `__chkstk`-style stack probe, say) is seen as progress
++        // and forwarded as before, not mistaken for a wedged exception.
++        if is_fault_signal(signal) {
++            let rip = get_registers(tid)?.rip;
++            let info = get_siginfo(tid)?;
++            // SAFETY: `info` is a `siginfo_t` filled by a successful
++            // PTRACE_GETSIGINFO on a fault-signal stop (`is_fault_signal`
++            // holds), so the kernel populated the sigfault fields and
++            // `si_addr` reads the faulting-address member of the union.
++            let address = unsafe { info.si_addr() } as u64;
++            if faults.is_wedged(signal, rip, address) {
++                return Err(SysError::CallFailed(CallStatus::UndispatchedException(
++                    signal,
++                )));
++            }
++        } else {
++            faults.reset();
++        }
+         // Forward signal-delivery stops to the target. A signal that repeats
+         // forever must not hang the caller.
+         forwarded = forwarded.saturating_add(1);
+@@ -1059,4 +1150,77 @@ mod tests {
+         assert_eq!(DR6_OFFSET, DEBUG_REGISTER_BASE + 48);
+         assert_eq!(DR7_OFFSET, DEBUG_REGISTER_BASE + 56);
+     }
++
++    #[test]
++    fn only_synchronous_faults_count_as_faults() {
++        assert!(is_fault_signal(libc::SIGSEGV));
++        assert!(is_fault_signal(libc::SIGBUS));
++        assert!(is_fault_signal(libc::SIGILL));
++        assert!(is_fault_signal(libc::SIGFPE));
++        assert!(!is_fault_signal(libc::SIGTRAP));
++        assert!(!is_fault_signal(libc::SIGALRM));
++        assert!(!is_fault_signal(libc::SIGCHLD));
++        assert!(!is_fault_signal(libc::SIGWINCH));
++    }
++
++    #[test]
++    fn a_fault_repeating_unchanged_wedges_the_call() {
++        let mut tracker = FaultTracker::default();
++        // The first `MAX_FAULT_REPEATS` identical stops are tolerated so a
++        // fault the target resolves in a delivery or two is not misreported.
++        for _ in 0..MAX_FAULT_REPEATS {
++            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
++        }
++        assert!(tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
++    }
++
++    #[test]
++    fn an_advancing_fault_address_is_progress() {
++        // A probe loop (for example `__chkstk`) faults at one fixed instruction
++        // while the faulting address walks the stack a page at a time. Each
++        // page is committed and resolved, so no matter how many pages it
++        // touches this must never be mistaken for a wedged, undispatched
++        // exception.
++        let mut tracker = FaultTracker::default();
++        let mut address = 0x20_0000u64;
++        for _ in 0..MAX_FAULT_REPEATS * 4 {
++            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, address));
++            address -= 0x1000;
++        }
++    }
++
++    #[test]
++    fn a_different_instruction_resets_the_run() {
++        let mut tracker = FaultTracker::default();
++        for _ in 0..MAX_FAULT_REPEATS {
++            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
++        }
++        // A fault at a different instruction is progress: the run of identical
++        // faults is broken and the count starts over.
++        assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4020, 0x9000));
++        for _ in 0..MAX_FAULT_REPEATS - 1 {
++            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4020, 0x9000));
++        }
++        assert!(tracker.is_wedged(libc::SIGSEGV, 0x4020, 0x9000));
++    }
++
++    #[test]
++    fn a_different_fault_signal_resets_the_run() {
++        let mut tracker = FaultTracker::default();
++        for _ in 0..MAX_FAULT_REPEATS {
++            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
++        }
++        // Same instruction and address, different signal: not the same fault.
++        assert!(!tracker.is_wedged(libc::SIGBUS, 0x4010, 0x9000));
++    }
++
++    #[test]
++    fn an_explicit_reset_clears_the_run() {
++        let mut tracker = FaultTracker::default();
++        for _ in 0..MAX_FAULT_REPEATS {
++            assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
++        }
++        tracker.reset();
++        assert!(!tracker.is_wedged(libc::SIGSEGV, 0x4010, 0x9000));
++    }
+ }
+diff --git a/memdiver-call/src/error.rs b/memdiver-call/src/error.rs
+index a975726..f7ee18f 100644
+--- a/memdiver-call/src/error.rs
++++ b/memdiver-call/src/error.rs
+@@ -56,6 +56,19 @@ pub enum CallStatus {
+     /// This happens when the called function terminates its own thread instead
+     /// of returning through the stub.
+     NoCompletion,
++    /// The called code raised a fault that was never dispatched, so the call
++    /// never returned.
++    ///
++    /// The thread stopped with this signal and kept faulting at the same
++    /// instruction, the signature of a called function that raised a CPU or
++    /// Windows exception which nothing could handle while this library held the
++    /// thread. It is most common under Wine: once a tool has made Wine service
++    /// a thread's debug registers through `ptrace` (for example by reading its
++    /// debug-register context), Wine must `ptrace`-attach the thread to
++    /// dispatch an exception, and it cannot do that while the call holds the
++    /// thread. Issue the call before such hooks are installed, or from a thread
++    /// the runtime is not servicing.
++    UndispatchedException(i32),
+     /// The platform mechanism reported a status this version does not know.
+     ///
+     /// The enum is non-exhaustive; new platform statuses are added without a
+@@ -82,6 +95,11 @@ impl fmt::Display for CallStatus {
+             Self::NoCompletion => {
+                 f.write_str("the remote thread returned but never reported completion")
+             }
++            Self::UndispatchedException(signal) => write!(
++                f,
++                "the called code raised a fault (signal {signal}) that was never dispatched; \
++                 under Wine, issue the call before the client installs its hooks"
++            ),
+             Self::Other => f.write_str("the platform reported an unrecognized call status"),
+         }
+     }
+@@ -287,6 +305,9 @@ pub(crate) fn status_from_sys(status: memdiver_call_sys::CallStatus) -> CallStat
+         memdiver_call_sys::CallStatus::Signal(signal) => CallStatus::Signal(signal),
+         memdiver_call_sys::CallStatus::Exited => CallStatus::Exited,
+         memdiver_call_sys::CallStatus::NoCompletion => CallStatus::NoCompletion,
++        memdiver_call_sys::CallStatus::UndispatchedException(signal) => {
++            CallStatus::UndispatchedException(signal)
++        }
+         _ => CallStatus::Other,
+     }
+ }
+@@ -336,6 +357,15 @@ mod tests {
+         assert!(CallStatus::Signal(11).to_string().contains("11"));
+         assert!(CallStatus::Exited.to_string().contains("exited"));
+         assert!(CallStatus::NoCompletion.to_string().contains("completion"));
++        let undispatched = CallStatus::UndispatchedException(11).to_string();
++        assert!(undispatched.contains("11"), "{undispatched}");
++        assert!(undispatched.contains("Wine"), "{undispatched}");
+         assert!(CallStatus::Other.to_string().contains("unrecognized"));
+     }
++
++    #[test]
++    fn an_undispatched_exception_maps_through_from_the_mechanism() {
++        let status = status_from_sys(memdiver_call_sys::CallStatus::UndispatchedException(11));
++        assert_eq!(status, CallStatus::UndispatchedException(11));
++    }
+ }
+### END DIFF

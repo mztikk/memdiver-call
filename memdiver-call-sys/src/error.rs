@@ -44,6 +44,19 @@ pub enum CallStatus {
     /// example with `ExitThread`) instead of returning through the stub, so
     /// stale or zeroed result memory must not be trusted.
     NoCompletion,
+    /// The called code raised a fault that was never dispatched, so the thread
+    /// never returned to the breakpoint.
+    ///
+    /// The thread stopped with this signal and kept faulting at the same
+    /// instruction. That is the signature of a called function that raised a
+    /// CPU or Windows exception which nothing could handle while this library
+    /// held the thread. It is most common under Wine: once a tool has made
+    /// Wine service a thread's debug registers through `ptrace` (for example by
+    /// reading its debug-register context), Wine must `ptrace`-attach the
+    /// thread to dispatch an exception, and it cannot do that while the call
+    /// holds the thread with `PTRACE_SEIZE`. Issue the call before such hooks
+    /// are installed, or from a thread the runtime is not servicing.
+    UndispatchedException(i32),
 }
 
 impl fmt::Display for CallStatus {
@@ -65,6 +78,12 @@ impl fmt::Display for CallStatus {
             Self::NoCompletion => {
                 f.write_str("the remote thread returned but never reported completion")
             }
+            Self::UndispatchedException(signal) => write!(
+                f,
+                "the called code raised a fault (signal {signal}) that was never dispatched and \
+                 never returned to the breakpoint; under Wine, issue the call before the client \
+                 installs its hooks"
+            ),
         }
     }
 }
@@ -215,5 +234,18 @@ impl StdError for SysError {
             Self::Inspect { source, .. } => Some(source.as_ref()),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undispatched_exception_names_the_signal_and_a_hint() {
+        let text = CallStatus::UndispatchedException(11).to_string();
+        assert!(text.contains("11"), "{text}");
+        assert!(text.contains("never dispatched"), "{text}");
+        assert!(text.contains("Wine"), "{text}");
     }
 }
