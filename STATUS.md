@@ -1,16 +1,18 @@
 # Extraction status
 
-- Previous pushed commit: `1bdc815`
-  (`gate: drop the evidence layer from the review gate (DL-012)`).
-- Previous review task: `gate-review-lean`.
-- Current task: `call-wine-undispatched-exception` — memdiver-call fix, outside
-  the I0–I6 phases: the shared `wait_for_breakpoint` now fast-fails a remote
-  call whose target code raises a fault the runtime cannot dispatch while the
-  thread is held (the Wine-under-hooks SIGSEGV loop) with the new additive
-  `CallStatus::UndispatchedException(signal)`, instead of grinding to
-  `MAX_SIGNAL_STOPS` and reporting a bare `Signal`. Fast-fail only; the deferred
-  hand-back-to-Wine-and-retry design is recorded in
-  `docs/wine-undispatched-exception.md`.
+- Previous pushed commit: `126ba25`
+  (`call: fail fast on an undispatched exception during a held call`).
+- Previous review task: `call-wine-undispatched-exception`.
+- Current task: `call-wine-exc-repro-tests` — memdiver-call regression tests for
+  the `126ba25` fix, outside the I0–I6 phases: a deterministic native-Linux wedge
+  test (`remote_call::a_held_fault_loop_fails_as_undispatched_exception`, a
+  non-resolving `SIGSEGV` handler plus `fixture_wedge`) and an opt-in, faithful
+  32-bit Wine-under-hookrys reproduction (new feature-gated fixture
+  `memdiver-call-wine-exc-fixture`; `hookrys`/`windows-sys` are optional,
+  Windows-target-only dev-dependencies behind `wine32-tests`, so the host and
+  default Windows gates stay lean). Building it established the crash is
+  32-bit-Wine-specific and that `hookrys`'s default `Redirect` is enough to
+  trigger it; recorded in `docs/wine-undispatched-exception.md`.
 - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),

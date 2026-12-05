@@ -124,6 +124,30 @@ pub extern "C" fn fixture_exit() -> u64 {
     std::process::exit(0)
 }
 
+/// A `SIGSEGV` handler that returns without resolving the fault.
+///
+/// Returning re-executes the faulting instruction, which faults again. It is a
+/// Wine-free stand-in for a Windows exception whose dispatch cannot make
+/// progress while the caller holds the thread (the `UndispatchedException`
+/// wedge), gated by `MEMDIVER_CALL_FIXTURE_WEDGE` so other tests keep the
+/// default fatal behaviour.
+#[cfg(target_os = "linux")]
+extern "C" fn swallow_segv(_signal: libc::c_int) {}
+
+/// Faults at a fixed instruction a `swallow_segv`-style handler never resolves.
+///
+/// A remote call into it repeats the same fault at the same address forever, so
+/// the caller must detect the wedge rather than grind on. Only meaningful once
+/// `MEMDIVER_CALL_FIXTURE_WEDGE` has installed the handler.
+#[cfg(target_os = "linux")]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_wedge() -> u64 {
+    // SAFETY: an intentional null read; with `swallow_segv` installed the
+    // handler returns without resolving it, so this instruction re-faults.
+    unsafe { std::ptr::read_volatile(std::ptr::null::<u64>()) }
+}
+
 /// Terminates the calling thread without returning through the remote stub.
 #[cfg(windows)]
 #[unsafe(no_mangle)]
@@ -199,6 +223,20 @@ fn address_of(pointer: *const ()) -> u64 {
 }
 
 fn main() {
+    // Opt-in: arm the non-resolving SIGSEGV handler for the wedge test.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("MEMDIVER_CALL_FIXTURE_WEDGE").is_some() {
+        // SAFETY: a zeroed `sigaction` with an empty mask installs
+        // `swallow_segv` for `SIGSEGV`; all arguments are valid.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = swallow_segv as *const () as usize;
+            libc::sigemptyset(&mut action.sa_mask);
+            action.sa_flags = 0;
+            libc::sigaction(libc::SIGSEGV, &action, std::ptr::null_mut());
+        }
+    }
+
     #[allow(unused_mut)] // mutated only on Windows x86
     let mut ready = format!(
         "READY pid={} add={:#x} mix={:#x} store={:#x} ping={:#x} flag={:#x} exit={:#x} buffer={:#x} data={:#x}",
@@ -215,6 +253,15 @@ fn main() {
     {
         use std::fmt::Write as _;
         let _ = write!(ready, " tick={:#x}", address_of(fixture_tick as *const ()),);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::fmt::Write as _;
+        let _ = write!(
+            ready,
+            " wedge={:#x}",
+            address_of(fixture_wedge as *const ())
+        );
     }
     #[cfg(windows)]
     {

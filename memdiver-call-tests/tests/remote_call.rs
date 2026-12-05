@@ -543,3 +543,31 @@ fn remote_caller_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<RemoteCaller>();
 }
+
+/// A remote call whose target faults at a fixed instruction that the process's
+/// handler never resolves wedges in a loop; the caller must fast-fail it as
+/// `UndispatchedException` rather than grind on, and the target must resume.
+///
+/// This is the Wine-free regression for the fix shipped in `126ba25`; the
+/// faithful 32-bit Wine-under-hooks reproduction lives in `tests/wine32.rs`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_held_fault_loop_fails_as_undispatched_exception() {
+    let mut fixture = Fixture::spawn_wedging();
+    let caller = open(&fixture);
+    let error = caller
+        .call(Address::new(fixture.wedge), &[], &CallOptions::new())
+        .expect_err("a non-resolving fault loop must not complete");
+    assert!(
+        matches!(
+            error,
+            Error::CallFailed {
+                status: memdiver_call::CallStatus::UndispatchedException(signal),
+                ..
+            } if signal == libc::SIGSEGV
+        ),
+        "expected UndispatchedException(SIGSEGV), got {error:?}"
+    );
+    // The caller abandoned the wedged call cleanly; the target resumed.
+    fixture.ping();
+}

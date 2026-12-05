@@ -23,6 +23,9 @@ pub(crate) struct Fixture {
     pub(crate) flag: u64,
     /// Address of `fixture_exit`.
     pub(crate) exit: u64,
+    /// Address of `fixture_wedge` (Linux only).
+    #[cfg(target_os = "linux")]
+    pub(crate) wedge: u64,
     /// Address of `fixture_exit_thread` (Windows only).
     #[cfg(windows)]
     pub(crate) exit_thread: u64,
@@ -62,6 +65,13 @@ impl Fixture {
     /// Spawns the fixture spinning on `fixture_add(2, 3)` only.
     pub(crate) fn spawn_spinning_add() -> Self {
         Self::spawn_with_env(&[("MEMDIVER_CALL_FIXTURE_SPIN_ADD", "1")])
+    }
+
+    /// Spawns the fixture with the non-resolving `SIGSEGV` handler armed, so a
+    /// remote call into `fixture_wedge` wedges in a fault loop.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn spawn_wedging() -> Self {
+        Self::spawn_with_env(&[("MEMDIVER_CALL_FIXTURE_WEDGE", "1")])
     }
 
     /// Spawns the fixture with additional environment variables.
@@ -111,6 +121,8 @@ impl Fixture {
             ping: number("ping"),
             flag: number("flag"),
             exit: number("exit"),
+            #[cfg(target_os = "linux")]
+            wedge: number("wedge"),
             #[cfg(windows)]
             exit_thread: number("exit_thread"),
             buffer: number("buffer"),

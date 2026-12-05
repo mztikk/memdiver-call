@@ -1,0 +1,838 @@
+# review snapshot: call-wine-exc-repro-tests
+# base commit: 126ba25a5c1c0e07beb802ef8ef8821f50b0a2e1
+# branch: main
+
+## changed files (status)
+M	Cargo.lock
+M	STATUS.md
+M	docs/wine-undispatched-exception.md
+M	memdiver-call-tests/Cargo.toml
+M	memdiver-call-tests/src/bin/memdiver-call-fixture.rs
+A	memdiver-call-tests/src/bin/memdiver-call-wine-exc-fixture.rs
+M	memdiver-call-tests/tests/common/mod.rs
+M	memdiver-call-tests/tests/remote_call.rs
+M	memdiver-call-tests/tests/wine32.rs
+
+## binaries and lockfiles (sha256 of the staged blob)
+9d750a485f5a294a33b2767b4610c2f8e2906205184b94d04ccd3375f2fd2943  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
++[[package]]
++name = "hookrys"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2dc34149039d84aa808e5331b24a0d280db75b17910f6e4aea40115a35307cb5"
++dependencies = [
++ "hookrys-plan",
++ "libc",
++ "memdiver",
++ "thiserror",
++ "windows-sys",
++]
++[[package]]
++name = "hookrys-plan"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "485dd44a5f8363933e330aec7fb73144080792c0233be0624c0a80600cab6e35"
++dependencies = [
++ "iced-x86",
++ "thiserror",
++]
++[[package]]
++name = "iced-x86"
++version = "1.22.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c23ad4d19dca41180e835ef6fbd2c1ee655777eca086ad80dd517e0513322879"
++dependencies = [
++ "lazy_static",
++]
++[[package]]
++name = "lazy_static"
++version = "1.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
++ "hookrys",
++ "windows-sys",
+-# prebuilt i686 fixture; see the crate README and CI.
+-wine32-tests = []
++# prebuilt i686 fixture; see the crate README and CI. Enabling it also pulls in
++# the Windows-only dependencies of the hookrys regression fixture (built only
++# for the Windows targets), so the default host and Windows gates stay lean.
++wine32-tests = ["dep:hookrys", "dep:windows-sys"]
++# The hookrys regression fixture (memdiver-call-wine-exc-fixture) is built only
++# for the Windows targets under the wine32-tests feature; these stay out of the
++# host and default Windows builds.
++[target.'cfg(windows)'.dependencies]
++hookrys = { version = "0.1", optional = true }
++windows-sys = { version = "0.59", optional = true, features = [
++    "Win32_Foundation",
++    "Win32_System_Diagnostics_Debug",
++    "Win32_System_Memory",
++    "Win32_System_Threading",
++] }
++# Only built with `--features wine32-tests` and for a Windows target; see
++# tests/wine32.rs for how the opt-in suite builds and runs it under Wine.
++[[bin]]
++name = "memdiver-call-wine-exc-fixture"
++required-features = ["wine32-tests"]
+
+## unsafe delta (added/removed lines mentioning unsafe)
++#[unsafe(no_mangle)]
++    unsafe { std::ptr::read_volatile(std::ptr::null::<u64>()) }
++        unsafe {
++    #[unsafe(no_mangle)]
++        let original: extern "C" fn(u64) -> u64 = unsafe { std::mem::transmute(address) };
++    unsafe extern "system" fn vectored_handler(info: *mut EXCEPTION_POINTERS) -> i32 {
++        let record = unsafe { (*info).ExceptionRecord };
++        let code = unsafe { (*record).ExceptionCode } as u32;
++            unsafe {
++    #[unsafe(no_mangle)]
++        unsafe {
++    #[unsafe(no_mangle)]
++        unsafe {
++        let pid = unsafe { GetCurrentProcessId() };
++        unsafe {
+
+### BEGIN DIFF
+diff --git a/Cargo.lock b/Cargo.lock
+index b576f85..2cff27d 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -25,6 +25,44 @@ dependencies = [
+  "scroll",
+ ]
+ 
++[[package]]
++name = "hookrys"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2dc34149039d84aa808e5331b24a0d280db75b17910f6e4aea40115a35307cb5"
++dependencies = [
++ "hookrys-plan",
++ "libc",
++ "memdiver",
++ "thiserror",
++ "windows-sys",
++]
++
++[[package]]
++name = "hookrys-plan"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "485dd44a5f8363933e330aec7fb73144080792c0233be0624c0a80600cab6e35"
++dependencies = [
++ "iced-x86",
++ "thiserror",
++]
++
++[[package]]
++name = "iced-x86"
++version = "1.22.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c23ad4d19dca41180e835ef6fbd2c1ee655777eca086ad80dd517e0513322879"
++dependencies = [
++ "lazy_static",
++]
++
++[[package]]
++name = "lazy_static"
++version = "1.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
++
+ [[package]]
+ name = "libc"
+ version = "0.2.191"
+@@ -75,9 +113,11 @@ dependencies = [
+ name = "memdiver-call-tests"
+ version = "0.0.0"
+ dependencies = [
++ "hookrys",
+  "libc",
+  "memdiver",
+  "memdiver-call",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+diff --git a/STATUS.md b/STATUS.md
+index e1fd13e..9463e3a 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,16 +1,18 @@
+ # Extraction status
+ 
+-- Previous pushed commit: `1bdc815`
+-  (`gate: drop the evidence layer from the review gate (DL-012)`).
+-- Previous review task: `gate-review-lean`.
+-- Current task: `call-wine-undispatched-exception` — memdiver-call fix, outside
+-  the I0–I6 phases: the shared `wait_for_breakpoint` now fast-fails a remote
+-  call whose target code raises a fault the runtime cannot dispatch while the
+-  thread is held (the Wine-under-hooks SIGSEGV loop) with the new additive
+-  `CallStatus::UndispatchedException(signal)`, instead of grinding to
+-  `MAX_SIGNAL_STOPS` and reporting a bare `Signal`. Fast-fail only; the deferred
+-  hand-back-to-Wine-and-retry design is recorded in
+-  `docs/wine-undispatched-exception.md`.
++- Previous pushed commit: `126ba25`
++  (`call: fail fast on an undispatched exception during a held call`).
++- Previous review task: `call-wine-undispatched-exception`.
++- Current task: `call-wine-exc-repro-tests` — memdiver-call regression tests for
++  the `126ba25` fix, outside the I0–I6 phases: a deterministic native-Linux wedge
++  test (`remote_call::a_held_fault_loop_fails_as_undispatched_exception`, a
++  non-resolving `SIGSEGV` handler plus `fixture_wedge`) and an opt-in, faithful
++  32-bit Wine-under-hookrys reproduction (new feature-gated fixture
++  `memdiver-call-wine-exc-fixture`; `hookrys`/`windows-sys` are optional,
++  Windows-target-only dev-dependencies behind `wine32-tests`, so the host and
++  default Windows gates stay lean). Building it established the crash is
++  32-bit-Wine-specific and that `hookrys`'s default `Redirect` is enough to
++  trigger it; recorded in `docs/wine-undispatched-exception.md`.
+ - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
+   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
+   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
+diff --git a/docs/wine-undispatched-exception.md b/docs/wine-undispatched-exception.md
+index 55f3d7f..976919b 100644
+--- a/docs/wine-undispatched-exception.md
++++ b/docs/wine-undispatched-exception.md
+@@ -24,11 +24,13 @@ The Linux backend holds the target thread for the whole call:
+ `PTRACE_SEIZE` + `PTRACE_INTERRUPT` and keeps it through redirect → run →
+ return-breakpoint → restore → detach. A Linux thread has exactly one ptracer.
+ 
+-Once a tool reads a thread's debug-register context under Wine (for example a
+-hook installer that suspends each thread and calls `GetThreadContext` with
+-`CONTEXT_DEBUG_REGISTERS`), Wine's server starts servicing that thread's debug
+-registers through its own `ptrace`. From then on, dispatching a Windows
+-exception on that thread needs the server to `ptrace`-attach it.
++Once a tool reads a thread's context under Wine — for example a hook installer
++that suspends each thread and calls `GetThreadContext` — Wine's server starts
++servicing that thread through its own `ptrace`. From then on, dispatching a
++Windows exception on that thread needs the server to `ptrace`-attach it. On a
++32-bit target this needs no debug-register access at all: any cross-thread
++`GetThreadContext` is enough, and the asymmetry with 64-bit is what makes the
++crash 32-bit-specific (see [Reproduction](#reproduction-regression-tests)).
+ 
+ During our call the thread is already seized by us, so the server's attach
+ fails. Wine dispatches the exception with empty thread state, the thread
+@@ -100,6 +102,39 @@ caller ever needs a remote call to run to completion even though the called
+ code raises an exception while the thread is held, that requires the deferred
+ design below.
+ 
++## Reproduction (regression tests)
++
++Two regression tests guard this fix; both live in `memdiver-call-tests`.
++
++* **Native, always-on** (`tests/remote_call.rs`,
++  `a_held_fault_loop_fails_as_undispatched_exception`, Linux only). The fixture
++  arms a `SIGSEGV` handler that returns without resolving the fault and exposes
++  `fixture_wedge`, a null read. A remote call into it re-faults at one
++  instruction and address forever — the undispatched-exception signature with no
++  Wine — and must come back as `UndispatchedException(SIGSEGV)`; the target then
++  resumes (a following `PING` is answered). Deterministic, no Wine needed.
++* **Faithful, opt-in** (`tests/wine32.rs`, `feature = "wine32-tests"`). A 32-bit
++  PE (`memdiver-call-wine-exc-fixture`, which pulls `hookrys`) raises a *handled*
++  access violation (a guard page plus a vectored handler that commits it).
++  Without a hook the held call returns the sentinel; with a `hookrys` `Redirect`
++  detour installed from another thread first, the held call wedges and returns
++  `UndispatchedException(SIGSEGV)`.
++
++What building the reproduction established, on Wine 11.x:
++
++* **The crash is specific to 32-bit (i686) Wine PEs.** The identical fixture and
++  call on a 64-bit PE (the native path) return normally whatever the hook does.
++  On 64-bit Wine a thread's own exception is dispatched from the in-process
++  signal frame, so our exclusive `ptrace` hold never collides; the 32-bit path
++  routes the thread's context through the wineserver, which is where the hold
++  conflicts. This matches the field report, whose target was a 32-bit game.
++* **The trigger bar is low.** `hookrys`'s default `Redirect` policy is enough:
++  its benign `SuspendThread` + `GetThreadContext` on the main thread during
++  install flips the 32-bit thread into server-serviced state. A detour library
++  need not touch debug registers (hookrys does not) to provoke the wedge. An
++  explicit `GetThreadContext(CONTEXT_DEBUG_REGISTERS)` read and a
++  `SetThreadContext` hardware breakpoint reproduce it too, but are not required.
++
+ ## Deferred design — hand the thread back to Wine and retry
+ 
+ The only way to let Wine dispatch the exception is to stop being the thread's
+diff --git a/memdiver-call-tests/Cargo.toml b/memdiver-call-tests/Cargo.toml
+index 8a0f50b..362596c 100644
+--- a/memdiver-call-tests/Cargo.toml
++++ b/memdiver-call-tests/Cargo.toml
+@@ -8,8 +8,10 @@ publish = false
+ 
+ [features]
+ # Runs the native-Linux-to-Wine-32-bit tests. Requires Wine, MinGW, and a
+-# prebuilt i686 fixture; see the crate README and CI.
+-wine32-tests = []
++# prebuilt i686 fixture; see the crate README and CI. Enabling it also pulls in
++# the Windows-only dependencies of the hookrys regression fixture (built only
++# for the Windows targets), so the default host and Windows gates stay lean.
++wine32-tests = ["dep:hookrys", "dep:windows-sys"]
+ 
+ [dependencies]
+ memdiver.workspace = true
+@@ -18,5 +20,23 @@ memdiver-call.workspace = true
+ [target.'cfg(target_os = "linux")'.dependencies]
+ libc.workspace = true
+ 
++# The hookrys regression fixture (memdiver-call-wine-exc-fixture) is built only
++# for the Windows targets under the wine32-tests feature; these stay out of the
++# host and default Windows builds.
++[target.'cfg(windows)'.dependencies]
++hookrys = { version = "0.1", optional = true }
++windows-sys = { version = "0.59", optional = true, features = [
++    "Win32_Foundation",
++    "Win32_System_Diagnostics_Debug",
++    "Win32_System_Memory",
++    "Win32_System_Threading",
++] }
++
++# Only built with `--features wine32-tests` and for a Windows target; see
++# tests/wine32.rs for how the opt-in suite builds and runs it under Wine.
++[[bin]]
++name = "memdiver-call-wine-exc-fixture"
++required-features = ["wine32-tests"]
++
+ [lints]
+ workspace = true
+diff --git a/memdiver-call-tests/src/bin/memdiver-call-fixture.rs b/memdiver-call-tests/src/bin/memdiver-call-fixture.rs
+index d75b921..10192e2 100644
+--- a/memdiver-call-tests/src/bin/memdiver-call-fixture.rs
++++ b/memdiver-call-tests/src/bin/memdiver-call-fixture.rs
+@@ -124,6 +124,30 @@ pub extern "C" fn fixture_exit() -> u64 {
+     std::process::exit(0)
+ }
+ 
++/// A `SIGSEGV` handler that returns without resolving the fault.
++///
++/// Returning re-executes the faulting instruction, which faults again. It is a
++/// Wine-free stand-in for a Windows exception whose dispatch cannot make
++/// progress while the caller holds the thread (the `UndispatchedException`
++/// wedge), gated by `MEMDIVER_CALL_FIXTURE_WEDGE` so other tests keep the
++/// default fatal behaviour.
++#[cfg(target_os = "linux")]
++extern "C" fn swallow_segv(_signal: libc::c_int) {}
++
++/// Faults at a fixed instruction a `swallow_segv`-style handler never resolves.
++///
++/// A remote call into it repeats the same fault at the same address forever, so
++/// the caller must detect the wedge rather than grind on. Only meaningful once
++/// `MEMDIVER_CALL_FIXTURE_WEDGE` has installed the handler.
++#[cfg(target_os = "linux")]
++#[unsafe(no_mangle)]
++#[inline(never)]
++pub extern "C" fn fixture_wedge() -> u64 {
++    // SAFETY: an intentional null read; with `swallow_segv` installed the
++    // handler returns without resolving it, so this instruction re-faults.
++    unsafe { std::ptr::read_volatile(std::ptr::null::<u64>()) }
++}
++
+ /// Terminates the calling thread without returning through the remote stub.
+ #[cfg(windows)]
+ #[unsafe(no_mangle)]
+@@ -199,6 +223,20 @@ fn address_of(pointer: *const ()) -> u64 {
+ }
+ 
+ fn main() {
++    // Opt-in: arm the non-resolving SIGSEGV handler for the wedge test.
++    #[cfg(target_os = "linux")]
++    if std::env::var_os("MEMDIVER_CALL_FIXTURE_WEDGE").is_some() {
++        // SAFETY: a zeroed `sigaction` with an empty mask installs
++        // `swallow_segv` for `SIGSEGV`; all arguments are valid.
++        unsafe {
++            let mut action: libc::sigaction = std::mem::zeroed();
++            action.sa_sigaction = swallow_segv as *const () as usize;
++            libc::sigemptyset(&mut action.sa_mask);
++            action.sa_flags = 0;
++            libc::sigaction(libc::SIGSEGV, &action, std::ptr::null_mut());
++        }
++    }
++
+     #[allow(unused_mut)] // mutated only on Windows x86
+     let mut ready = format!(
+         "READY pid={} add={:#x} mix={:#x} store={:#x} ping={:#x} flag={:#x} exit={:#x} buffer={:#x} data={:#x}",
+@@ -216,6 +254,15 @@ fn main() {
+         use std::fmt::Write as _;
+         let _ = write!(ready, " tick={:#x}", address_of(fixture_tick as *const ()),);
+     }
++    #[cfg(target_os = "linux")]
++    {
++        use std::fmt::Write as _;
++        let _ = write!(
++            ready,
++            " wedge={:#x}",
++            address_of(fixture_wedge as *const ())
++        );
++    }
+     #[cfg(windows)]
+     {
+         use std::fmt::Write as _;
+diff --git a/memdiver-call-tests/src/bin/memdiver-call-wine-exc-fixture.rs b/memdiver-call-tests/src/bin/memdiver-call-wine-exc-fixture.rs
+new file mode 100644
+index 0000000..8157226
+--- /dev/null
++++ b/memdiver-call-tests/src/bin/memdiver-call-wine-exc-fixture.rs
+@@ -0,0 +1,211 @@
++//! Windows PE fixture for the Wine undispatched-exception regression test.
++//!
++//! The field crash the regression guards is a 32-bit game under Wine, hooked by
++//! an in-process library, whose remote-called thread raises a Windows exception
++//! that Wine can no longer dispatch while the caller holds the thread. This
++//! fixture reproduces that faithfully:
++//!
++//! * `raise_exc` reads a one-page `PAGE_NOACCESS` region, raising an access
++//!   violation that an installed vectored handler resolves -- a *handled*
++//!   Windows exception, like the one a sound library raises and catches.
++//! * With `FIXTURE_HOOK` set, an installer thread installs a `hookrys` detour
++//!   with the default `Redirect` policy, which suspends the main thread and
++//!   reads its context. On 32-bit Wine that makes the wineserver service the
++//!   thread through `ptrace` thereafter, so a later exception on a thread held
++//!   by the caller's remote call cannot be dispatched and faults in a loop.
++//!
++//! The `READY` line reports the process bitness, `raise_exc`, and the safe
++//! point the 32-bit Wine caller breakpoints. The process is only meaningful as
++//! a Windows PE run under Wine; see `tests/wine32.rs`.
++
++#[cfg(windows)]
++mod imp {
++    use std::io::{self, Write};
++    use std::sync::atomic::{AtomicUsize, Ordering};
++    use std::thread;
++    use std::time::Duration;
++
++    use hookrys::{Hook, keep_alive};
++    use windows_sys::Win32::System::Diagnostics::Debug::{
++        AddVectoredExceptionHandler, EXCEPTION_POINTERS,
++    };
++    use windows_sys::Win32::System::Memory::{
++        MEM_COMMIT, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
++    };
++    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
++
++    /// Published gateway address of the detoured function.
++    static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
++
++    /// Installer progress: 0 = pending, 1 = hook installed, 2 = install failed.
++    static INSTALLED: AtomicUsize = AtomicUsize::new(0);
++
++    /// Base of the one-page `PAGE_NOACCESS` guard region.
++    static GUARD: AtomicUsize = AtomicUsize::new(0);
++
++    /// Counter advanced by the safe point.
++    static TICK: AtomicUsize = AtomicUsize::new(0);
++
++    /// Windows access-violation status code.
++    const STATUS_ACCESS_VIOLATION: u32 = 0xC000_0005;
++    /// Vectored-handler verdict: resume the faulting instruction.
++    const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
++    /// Vectored-handler verdict: let other handlers run.
++    const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
++    /// Guard-region size.
++    const PAGE: usize = 0x1000;
++
++    /// The function `hookrys` detours. The main thread never executes it; it
++    /// only needs a prologue for the detour to steal.
++    #[unsafe(no_mangle)]
++    #[inline(never)]
++    extern "C" fn hook_target(x: u64) -> u64 {
++        std::hint::black_box(x).wrapping_add(1)
++    }
++
++    /// Detour body; forwards to the published gateway.
++    extern "C" fn hook_detour(x: u64) -> u64 {
++        let address = ORIGINAL.load(Ordering::Acquire);
++        if address == 0 {
++            return x;
++        }
++        // SAFETY: `install_with` publishes a gateway with `hook_target`'s exact
++        // signature; transmuting the address back to that fn pointer is sound.
++        let original: extern "C" fn(u64) -> u64 = unsafe { std::mem::transmute(address) };
++        original(x)
++    }
++
++    /// Resolves the guard-page access violation by making the page readable and
++    /// resuming, modelling a sound library's handled exception.
++    unsafe extern "system" fn vectored_handler(info: *mut EXCEPTION_POINTERS) -> i32 {
++        // SAFETY: Wine passes a valid `EXCEPTION_POINTERS`; the record pointer
++        // is checked before use.
++        let record = unsafe { (*info).ExceptionRecord };
++        if record.is_null() {
++            return EXCEPTION_CONTINUE_SEARCH;
++        }
++        // SAFETY: `record` is non-null and points at the raised exception.
++        let code = unsafe { (*record).ExceptionCode } as u32;
++        let guard = GUARD.load(Ordering::Acquire);
++        if code == STATUS_ACCESS_VIOLATION && guard != 0 {
++            let mut old = 0u32;
++            // SAFETY: `guard` is our one reserved page; making it readable
++            // resolves the fault so the interrupted read succeeds on re-run.
++            unsafe {
++                VirtualProtect(guard as *mut _, PAGE, PAGE_READWRITE, &mut old);
++            }
++            return EXCEPTION_CONTINUE_EXECUTION;
++        }
++        EXCEPTION_CONTINUE_SEARCH
++    }
++
++    /// Reads the guard page, raising a handled access violation, and returns a
++    /// recognisable value.
++    ///
++    /// The caller runs this through the held main thread. The read faults; with
++    /// the thread free, Wine dispatches the exception to `vectored_handler`,
++    /// which makes the page readable, and the read then succeeds.
++    #[unsafe(no_mangle)]
++    #[inline(never)]
++    extern "C" fn raise_exc() -> u64 {
++        let guard = GUARD.load(Ordering::Acquire);
++        let mut old = 0u32;
++        // SAFETY: `guard` is our reserved page; re-arming it to `PAGE_NOACCESS`
++        // and reading one byte is what raises the handled access violation.
++        unsafe {
++            VirtualProtect(guard as *mut _, PAGE, PAGE_NOACCESS, &mut old);
++            let value = std::ptr::read_volatile(guard as *const u8);
++            u64::from(value) | 0xC0DE_0000
++        }
++    }
++
++    /// The Wine 32-bit safe point: the spin loop calls it repeatedly, so a
++    /// hardware breakpoint on its entry fires promptly while in 32-bit code.
++    #[unsafe(no_mangle)]
++    #[inline(never)]
++    extern "C" fn safe_point() -> u64 {
++        TICK.fetch_add(1, Ordering::Relaxed) as u64
++    }
++
++    /// Converts a function address to a numeric target address.
++    fn address_of(pointer: *const ()) -> u64 {
++        pointer as u64
++    }
++
++    /// Runs the fixture: optionally install the hook, announce `READY`, spin.
++    pub(crate) fn run() {
++        let hook = std::env::var_os("FIXTURE_HOOK").is_some();
++        let raise = address_of(raise_exc as *const ());
++        let safe = address_of(safe_point as *const ());
++        // Keep the detour target from being eliminated.
++        let _ = address_of(hook_target as *const ());
++
++        // Reserve the guard region and install the resolving handler.
++        // SAFETY: `VirtualAlloc` and `AddVectoredExceptionHandler` are called
++        // with valid arguments; the results are checked.
++        unsafe {
++            let base = VirtualAlloc(
++                std::ptr::null(),
++                PAGE,
++                MEM_COMMIT | MEM_RESERVE,
++                PAGE_NOACCESS,
++            );
++            assert!(!base.is_null(), "VirtualAlloc guard page");
++            GUARD.store(base as usize, Ordering::Release);
++            let handle = AddVectoredExceptionHandler(1, Some(vectored_handler));
++            assert!(!handle.is_null(), "AddVectoredExceptionHandler");
++        }
++
++        if hook {
++            // The installer runs on its own thread so the *main* thread is the
++            // one `Redirect` suspends and reads -- the thread the caller later
++            // holds for the remote call.
++            thread::spawn(|| {
++                thread::sleep(Duration::from_millis(300));
++                let installed = Hook::install_with(
++                    address_of(hook_target as *const ()),
++                    address_of(hook_detour as *const ()),
++                    |gateway| ORIGINAL.store(gateway as usize, Ordering::Release),
++                );
++                match installed {
++                    Ok(hook) => {
++                        keep_alive(hook);
++                        INSTALLED.store(1, Ordering::Release);
++                    }
++                    Err(_) => INSTALLED.store(2, Ordering::Release),
++                }
++            });
++            // Spin (so `Redirect` can suspend and read this thread) until the
++            // installer reports a result.
++            while INSTALLED.load(Ordering::Acquire) == 0 {
++                std::hint::black_box(safe_point());
++            }
++        }
++
++        // SAFETY: `GetCurrentProcessId` has no preconditions.
++        let pid = unsafe { GetCurrentProcessId() };
++        println!(
++            "READY pid={pid} bits={} raise={raise:#x} safe={safe:#x} hook={} installed={}",
++            usize::BITS,
++            u8::from(hook),
++            INSTALLED.load(Ordering::Acquire),
++        );
++        let _ = io::stdout().flush();
++
++        // The main thread is the remote-call target; spin on the safe point so
++        // the Wine 32-bit caller can catch it in 32-bit code.
++        loop {
++            std::hint::black_box(safe_point());
++        }
++    }
++}
++
++#[cfg(windows)]
++fn main() {
++    imp::run();
++}
++
++#[cfg(not(windows))]
++fn main() {
++    // This fixture is only meaningful as a Windows PE run under Wine.
++}
+diff --git a/memdiver-call-tests/tests/common/mod.rs b/memdiver-call-tests/tests/common/mod.rs
+index 7040601..6bfb53b 100644
+--- a/memdiver-call-tests/tests/common/mod.rs
++++ b/memdiver-call-tests/tests/common/mod.rs
+@@ -23,6 +23,9 @@ pub(crate) struct Fixture {
+     pub(crate) flag: u64,
+     /// Address of `fixture_exit`.
+     pub(crate) exit: u64,
++    /// Address of `fixture_wedge` (Linux only).
++    #[cfg(target_os = "linux")]
++    pub(crate) wedge: u64,
+     /// Address of `fixture_exit_thread` (Windows only).
+     #[cfg(windows)]
+     pub(crate) exit_thread: u64,
+@@ -64,6 +67,13 @@ impl Fixture {
+         Self::spawn_with_env(&[("MEMDIVER_CALL_FIXTURE_SPIN_ADD", "1")])
+     }
+ 
++    /// Spawns the fixture with the non-resolving `SIGSEGV` handler armed, so a
++    /// remote call into `fixture_wedge` wedges in a fault loop.
++    #[cfg(target_os = "linux")]
++    pub(crate) fn spawn_wedging() -> Self {
++        Self::spawn_with_env(&[("MEMDIVER_CALL_FIXTURE_WEDGE", "1")])
++    }
++
+     /// Spawns the fixture with additional environment variables.
+     fn spawn_with_env(envs: &[(&str, &str)]) -> Self {
+         let path = fixture_path();
+@@ -111,6 +121,8 @@ impl Fixture {
+             ping: number("ping"),
+             flag: number("flag"),
+             exit: number("exit"),
++            #[cfg(target_os = "linux")]
++            wedge: number("wedge"),
+             #[cfg(windows)]
+             exit_thread: number("exit_thread"),
+             buffer: number("buffer"),
+diff --git a/memdiver-call-tests/tests/remote_call.rs b/memdiver-call-tests/tests/remote_call.rs
+index 5cc1b48..293023e 100644
+--- a/memdiver-call-tests/tests/remote_call.rs
++++ b/memdiver-call-tests/tests/remote_call.rs
+@@ -543,3 +543,31 @@ fn remote_caller_is_send_and_sync() {
+     fn assert_send_sync<T: Send + Sync>() {}
+     assert_send_sync::<RemoteCaller>();
+ }
++
++/// A remote call whose target faults at a fixed instruction that the process's
++/// handler never resolves wedges in a loop; the caller must fast-fail it as
++/// `UndispatchedException` rather than grind on, and the target must resume.
++///
++/// This is the Wine-free regression for the fix shipped in `126ba25`; the
++/// faithful 32-bit Wine-under-hooks reproduction lives in `tests/wine32.rs`.
++#[cfg(target_os = "linux")]
++#[test]
++fn a_held_fault_loop_fails_as_undispatched_exception() {
++    let mut fixture = Fixture::spawn_wedging();
++    let caller = open(&fixture);
++    let error = caller
++        .call(Address::new(fixture.wedge), &[], &CallOptions::new())
++        .expect_err("a non-resolving fault loop must not complete");
++    assert!(
++        matches!(
++            error,
++            Error::CallFailed {
++                status: memdiver_call::CallStatus::UndispatchedException(signal),
++                ..
++            } if signal == libc::SIGSEGV
++        ),
++        "expected UndispatchedException(SIGSEGV), got {error:?}"
++    );
++    // The caller abandoned the wedged call cleanly; the target resumed.
++    fixture.ping();
++}
+diff --git a/memdiver-call-tests/tests/wine32.rs b/memdiver-call-tests/tests/wine32.rs
+index 0cc3854..fdefc45 100644
+--- a/memdiver-call-tests/tests/wine32.rs
++++ b/memdiver-call-tests/tests/wine32.rs
+@@ -26,7 +26,7 @@ use std::thread;
+ use std::time::{Duration, Instant};
+ 
+ use memdiver::Address;
+-use memdiver_call::{CallAbi, CallOptions, Error, RemoteCaller};
++use memdiver_call::{CallAbi, CallOptions, CallStatus, Error, RemoteCaller};
+ 
+ /// Value returned by the fixture's `fixture_ping`.
+ const PING_VALUE: u64 = 0x5049_4E47;
+@@ -635,3 +635,166 @@ fn target_exit_during_call_is_an_error() {
+         "unexpected error: {error:?}"
+     );
+ }
++
++/// Locates the i686 hookrys regression fixture.
++fn wine_exc_fixture_path() -> PathBuf {
++    if let Some(path) = std::env::var_os("MEMDIVER_CALL_WINE_EXC_FIXTURE") {
++        return PathBuf::from(path);
++    }
++    let path = target_directory()
++        .join("i686-pc-windows-gnu")
++        .join("debug")
++        .join("memdiver-call-wine-exc-fixture.exe");
++    assert!(
++        path.exists(),
++        "missing i686 wine-exc fixture at {}; build it with `cargo build -p \
++         memdiver-call-tests --target i686-pc-windows-gnu --features wine32-tests \
++         --bin memdiver-call-wine-exc-fixture`",
++        path.display()
++    );
++    path
++}
++
++/// A spinning 32-bit hookrys fixture hosted by Wine.
++///
++/// With `hook`, the fixture installs a `hookrys` `Redirect` detour (suspending
++/// and reading the main thread) before announcing `READY`.
++struct WineExcFixture {
++    launcher: Child,
++    pid: i32,
++    _serial: std::sync::MutexGuard<'static, ()>,
++    /// Address of `raise_exc`.
++    raise: u64,
++    /// Address of the safe point `safe_point`.
++    safe: u64,
++}
++
++impl WineExcFixture {
++    fn spawn(hook: bool) -> Self {
++        let serial = SERIAL
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner());
++        init();
++        let tag = format!(
++            "memdiver-call-exc-{}-{}",
++            std::process::id(),
++            NEXT_TAG.fetch_add(1, Ordering::Relaxed)
++        );
++        let mut command = Command::new("wine");
++        command
++            .arg(wine_exc_fixture_path())
++            .arg(format!("--tag={tag}"))
++            .env("WINEPREFIX", wine_prefix())
++            .env("WINEDEBUG", "-all")
++            .stdin(Stdio::null())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::null());
++        if hook {
++            command.env("FIXTURE_HOOK", "1");
++        }
++        let mut launcher = command.spawn().expect("spawn wine; is Wine installed?");
++
++        let stdout = launcher.stdout.take().expect("fixture stdout");
++        let (sender, receiver) = mpsc::channel();
++        thread::spawn(move || {
++            let mut reader = BufReader::new(stdout);
++            loop {
++                let mut line = String::new();
++                match reader.read_line(&mut line) {
++                    Ok(0) => break,
++                    Ok(_) if line.starts_with("READY ") => {
++                        let _ = sender.send(line.trim().to_owned());
++                        break;
++                    }
++                    Ok(_) => {}
++                    Err(_) => break,
++                }
++            }
++        });
++        let ready = match receiver.recv_timeout(Duration::from_secs(30)) {
++            Ok(line) => line,
++            Err(_) => {
++                let _ = launcher.kill();
++                let _ = launcher.wait();
++                panic!("Wine exc fixture did not print READY within 30s");
++            }
++        };
++        let fields = parse_ready(&ready);
++        let pid = find_pe_process(
++            &tag,
++            std::process::id(),
++            launcher.id(),
++            Duration::from_secs(30),
++        )
++        .unwrap_or_else(|| {
++            let _ = launcher.kill();
++            let _ = launcher.wait();
++            panic!("could not find the PE-hosting process with tag {tag}");
++        });
++
++        Self {
++            launcher,
++            pid: pid as i32,
++            _serial: serial,
++            raise: number(&fields, "raise"),
++            safe: number(&fields, "safe"),
++        }
++    }
++
++    fn open(&self) -> RemoteCaller {
++        RemoteCaller::open_wine(self.pid as u32)
++            .unwrap_or_else(|error| panic!("open_wine: {error:?}"))
++    }
++
++    fn options(&self) -> CallOptions {
++        CallOptions::new().with_safe_point(Address::new(self.safe))
++    }
++}
++
++impl Drop for WineExcFixture {
++    fn drop(&mut self) {
++        // SAFETY: the PID is our descendant (subreaper) or the launcher's
++        // child; killing it is the test cleanup.
++        unsafe {
++            libc::kill(self.pid, libc::SIGKILL);
++            let mut status = 0;
++            libc::waitpid(self.pid, &mut status, 0);
++        }
++        let _ = self.launcher.kill();
++        let _ = self.launcher.wait();
++    }
++}
++
++/// Without a hook, a handled exception on the held thread still dispatches, so
++/// the call returns the fixture's sentinel.
++#[test]
++fn handled_exception_without_a_hook_returns() {
++    let fixture = WineExcFixture::spawn(false);
++    let caller = fixture.open();
++    let result = caller
++        .call(Address::new(fixture.raise), &[], &fixture.options())
++        .expect("a handled exception on a held thread must still return");
++    assert_eq!(result, 0xC0DE_0000, "raise_exc sentinel");
++}
++
++/// With a `hookrys` `Redirect` hook installed, 32-bit Wine services the thread
++/// through the server, so a handled exception on the held thread can no longer
++/// be dispatched. The caller must fast-fail it as `UndispatchedException`.
++#[test]
++fn a_hook_wedges_a_held_exception_into_undispatched_exception() {
++    let fixture = WineExcFixture::spawn(true);
++    let caller = fixture.open();
++    let error = caller
++        .call(Address::new(fixture.raise), &[], &fixture.options())
++        .expect_err("a hooked 32-bit Wine target must wedge, not dispatch");
++    assert!(
++        matches!(
++            error,
++            Error::CallFailed {
++                status: CallStatus::UndispatchedException(signal),
++                ..
++            } if signal == libc::SIGSEGV
++        ),
++        "expected UndispatchedException(SIGSEGV), got {error:?}"
++    );
++}
+### END DIFF

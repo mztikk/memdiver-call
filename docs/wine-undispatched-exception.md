@@ -24,11 +24,13 @@ The Linux backend holds the target thread for the whole call:
 `PTRACE_SEIZE` + `PTRACE_INTERRUPT` and keeps it through redirect → run →
 return-breakpoint → restore → detach. A Linux thread has exactly one ptracer.
 
-Once a tool reads a thread's debug-register context under Wine (for example a
-hook installer that suspends each thread and calls `GetThreadContext` with
-`CONTEXT_DEBUG_REGISTERS`), Wine's server starts servicing that thread's debug
-registers through its own `ptrace`. From then on, dispatching a Windows
-exception on that thread needs the server to `ptrace`-attach it.
+Once a tool reads a thread's context under Wine — for example a hook installer
+that suspends each thread and calls `GetThreadContext` — Wine's server starts
+servicing that thread through its own `ptrace`. From then on, dispatching a
+Windows exception on that thread needs the server to `ptrace`-attach it. On a
+32-bit target this needs no debug-register access at all: any cross-thread
+`GetThreadContext` is enough, and the asymmetry with 64-bit is what makes the
+crash 32-bit-specific (see [Reproduction](#reproduction-regression-tests)).
 
 During our call the thread is already seized by us, so the server's attach
 fails. Wine dispatches the exception with empty thread state, the thread
@@ -99,6 +101,39 @@ What the fast-fail does **not** do: it does not make such a call *succeed*. If a
 caller ever needs a remote call to run to completion even though the called
 code raises an exception while the thread is held, that requires the deferred
 design below.
+
+## Reproduction (regression tests)
+
+Two regression tests guard this fix; both live in `memdiver-call-tests`.
+
+* **Native, always-on** (`tests/remote_call.rs`,
+  `a_held_fault_loop_fails_as_undispatched_exception`, Linux only). The fixture
+  arms a `SIGSEGV` handler that returns without resolving the fault and exposes
+  `fixture_wedge`, a null read. A remote call into it re-faults at one
+  instruction and address forever — the undispatched-exception signature with no
+  Wine — and must come back as `UndispatchedException(SIGSEGV)`; the target then
+  resumes (a following `PING` is answered). Deterministic, no Wine needed.
+* **Faithful, opt-in** (`tests/wine32.rs`, `feature = "wine32-tests"`). A 32-bit
+  PE (`memdiver-call-wine-exc-fixture`, which pulls `hookrys`) raises a *handled*
+  access violation (a guard page plus a vectored handler that commits it).
+  Without a hook the held call returns the sentinel; with a `hookrys` `Redirect`
+  detour installed from another thread first, the held call wedges and returns
+  `UndispatchedException(SIGSEGV)`.
+
+What building the reproduction established, on Wine 11.x:
+
+* **The crash is specific to 32-bit (i686) Wine PEs.** The identical fixture and
+  call on a 64-bit PE (the native path) return normally whatever the hook does.
+  On 64-bit Wine a thread's own exception is dispatched from the in-process
+  signal frame, so our exclusive `ptrace` hold never collides; the 32-bit path
+  routes the thread's context through the wineserver, which is where the hold
+  conflicts. This matches the field report, whose target was a 32-bit game.
+* **The trigger bar is low.** `hookrys`'s default `Redirect` policy is enough:
+  its benign `SuspendThread` + `GetThreadContext` on the main thread during
+  install flips the 32-bit thread into server-serviced state. A detour library
+  need not touch debug registers (hookrys does not) to provoke the wedge. An
+  explicit `GetThreadContext(CONTEXT_DEBUG_REGISTERS)` read and a
+  `SetThreadContext` hardware breakpoint reproduce it too, but are not required.
 
 ## Deferred design — hand the thread back to Wine and retry
 

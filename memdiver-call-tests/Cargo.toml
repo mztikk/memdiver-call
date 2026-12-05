@@ -8,8 +8,10 @@ publish = false
 
 [features]
 # Runs the native-Linux-to-Wine-32-bit tests. Requires Wine, MinGW, and a
-# prebuilt i686 fixture; see the crate README and CI.
-wine32-tests = []
+# prebuilt i686 fixture; see the crate README and CI. Enabling it also pulls in
+# the Windows-only dependencies of the hookrys regression fixture (built only
+# for the Windows targets), so the default host and Windows gates stay lean.
+wine32-tests = ["dep:hookrys", "dep:windows-sys"]
 
 [dependencies]
 memdiver.workspace = true
@@ -17,6 +19,24 @@ memdiver-call.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
+
+# The hookrys regression fixture (memdiver-call-wine-exc-fixture) is built only
+# for the Windows targets under the wine32-tests feature; these stay out of the
+# host and default Windows builds.
+[target.'cfg(windows)'.dependencies]
+hookrys = { version = "0.1", optional = true }
+windows-sys = { version = "0.59", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
+# Only built with `--features wine32-tests` and for a Windows target; see
+# tests/wine32.rs for how the opt-in suite builds and runs it under Wine.
+[[bin]]
+name = "memdiver-call-wine-exc-fixture"
+required-features = ["wine32-tests"]
 
 [lints]
 workspace = true

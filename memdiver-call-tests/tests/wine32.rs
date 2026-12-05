@@ -26,7 +26,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use memdiver::Address;
-use memdiver_call::{CallAbi, CallOptions, Error, RemoteCaller};
+use memdiver_call::{CallAbi, CallOptions, CallStatus, Error, RemoteCaller};
 
 /// Value returned by the fixture's `fixture_ping`.
 const PING_VALUE: u64 = 0x5049_4E47;
@@ -633,5 +633,168 @@ fn target_exit_during_call_is_an_error() {
             Error::CallFailed { .. } | Error::TargetExited { .. } | Error::Memory { .. }
         ),
         "unexpected error: {error:?}"
+    );
+}
+
+/// Locates the i686 hookrys regression fixture.
+fn wine_exc_fixture_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("MEMDIVER_CALL_WINE_EXC_FIXTURE") {
+        return PathBuf::from(path);
+    }
+    let path = target_directory()
+        .join("i686-pc-windows-gnu")
+        .join("debug")
+        .join("memdiver-call-wine-exc-fixture.exe");
+    assert!(
+        path.exists(),
+        "missing i686 wine-exc fixture at {}; build it with `cargo build -p \
+         memdiver-call-tests --target i686-pc-windows-gnu --features wine32-tests \
+         --bin memdiver-call-wine-exc-fixture`",
+        path.display()
+    );
+    path
+}
+
+/// A spinning 32-bit hookrys fixture hosted by Wine.
+///
+/// With `hook`, the fixture installs a `hookrys` `Redirect` detour (suspending
+/// and reading the main thread) before announcing `READY`.
+struct WineExcFixture {
+    launcher: Child,
+    pid: i32,
+    _serial: std::sync::MutexGuard<'static, ()>,
+    /// Address of `raise_exc`.
+    raise: u64,
+    /// Address of the safe point `safe_point`.
+    safe: u64,
+}
+
+impl WineExcFixture {
+    fn spawn(hook: bool) -> Self {
+        let serial = SERIAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        init();
+        let tag = format!(
+            "memdiver-call-exc-{}-{}",
+            std::process::id(),
+            NEXT_TAG.fetch_add(1, Ordering::Relaxed)
+        );
+        let mut command = Command::new("wine");
+        command
+            .arg(wine_exc_fixture_path())
+            .arg(format!("--tag={tag}"))
+            .env("WINEPREFIX", wine_prefix())
+            .env("WINEDEBUG", "-all")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if hook {
+            command.env("FIXTURE_HOOK", "1");
+        }
+        let mut launcher = command.spawn().expect("spawn wine; is Wine installed?");
+
+        let stdout = launcher.stdout.take().expect("fixture stdout");
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) if line.starts_with("READY ") => {
+                        let _ = sender.send(line.trim().to_owned());
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        let ready = match receiver.recv_timeout(Duration::from_secs(30)) {
+            Ok(line) => line,
+            Err(_) => {
+                let _ = launcher.kill();
+                let _ = launcher.wait();
+                panic!("Wine exc fixture did not print READY within 30s");
+            }
+        };
+        let fields = parse_ready(&ready);
+        let pid = find_pe_process(
+            &tag,
+            std::process::id(),
+            launcher.id(),
+            Duration::from_secs(30),
+        )
+        .unwrap_or_else(|| {
+            let _ = launcher.kill();
+            let _ = launcher.wait();
+            panic!("could not find the PE-hosting process with tag {tag}");
+        });
+
+        Self {
+            launcher,
+            pid: pid as i32,
+            _serial: serial,
+            raise: number(&fields, "raise"),
+            safe: number(&fields, "safe"),
+        }
+    }
+
+    fn open(&self) -> RemoteCaller {
+        RemoteCaller::open_wine(self.pid as u32)
+            .unwrap_or_else(|error| panic!("open_wine: {error:?}"))
+    }
+
+    fn options(&self) -> CallOptions {
+        CallOptions::new().with_safe_point(Address::new(self.safe))
+    }
+}
+
+impl Drop for WineExcFixture {
+    fn drop(&mut self) {
+        // SAFETY: the PID is our descendant (subreaper) or the launcher's
+        // child; killing it is the test cleanup.
+        unsafe {
+            libc::kill(self.pid, libc::SIGKILL);
+            let mut status = 0;
+            libc::waitpid(self.pid, &mut status, 0);
+        }
+        let _ = self.launcher.kill();
+        let _ = self.launcher.wait();
+    }
+}
+
+/// Without a hook, a handled exception on the held thread still dispatches, so
+/// the call returns the fixture's sentinel.
+#[test]
+fn handled_exception_without_a_hook_returns() {
+    let fixture = WineExcFixture::spawn(false);
+    let caller = fixture.open();
+    let result = caller
+        .call(Address::new(fixture.raise), &[], &fixture.options())
+        .expect("a handled exception on a held thread must still return");
+    assert_eq!(result, 0xC0DE_0000, "raise_exc sentinel");
+}
+
+/// With a `hookrys` `Redirect` hook installed, 32-bit Wine services the thread
+/// through the server, so a handled exception on the held thread can no longer
+/// be dispatched. The caller must fast-fail it as `UndispatchedException`.
+#[test]
+fn a_hook_wedges_a_held_exception_into_undispatched_exception() {
+    let fixture = WineExcFixture::spawn(true);
+    let caller = fixture.open();
+    let error = caller
+        .call(Address::new(fixture.raise), &[], &fixture.options())
+        .expect_err("a hooked 32-bit Wine target must wedge, not dispatch");
+    assert!(
+        matches!(
+            error,
+            Error::CallFailed {
+                status: CallStatus::UndispatchedException(signal),
+                ..
+            } if signal == libc::SIGSEGV
+        ),
+        "expected UndispatchedException(SIGSEGV), got {error:?}"
     );
 }
