@@ -308,14 +308,14 @@ fn run(attached: &mut Attached, process: &Process, spec: &CallSpec<'_>) -> CallO
     ) {
         return fail_detached(tid, error);
     }
-    if let Some(safe_point) = safe_point {
-        if let Err(error) = linux::ensure_executable(
+    if let Some(safe_point) = safe_point
+        && let Err(error) = linux::ensure_executable(
             &regions,
             safe_point,
             "the safe point is not in an executable region",
-        ) {
-            return fail_detached(tid, error);
-        }
+        )
+    {
+        return fail_detached(tid, error);
     }
 
     // Choose the stop to make the call from. The state saved for the final
@@ -614,10 +614,10 @@ fn poll(tid: libc::pid_t, deadline: Option<Instant>) -> Result<Poll, SysError> {
             return Err(linux::platform("waitpid", &error));
         }
         if result == 0 {
-            if let Some(deadline) = deadline {
-                if Instant::now() >= deadline {
-                    return Ok(Poll::TimedOut);
-                }
+            if let Some(deadline) = deadline
+                && Instant::now() >= deadline
+            {
+                return Ok(Poll::TimedOut);
             }
             std::thread::sleep(POLL_INTERVAL);
             continue;
@@ -674,10 +674,10 @@ fn fail_after_wait(tid: libc::pid_t, debug: &DebugState, error: SysError) -> Cal
     if let Ok(registers) = linux::get_registers(tid) {
         return fail_state_without_fp(tid, &registers, debug, error);
     }
-    if interrupt_and_stop(tid).is_ok() {
-        if let Ok(registers) = linux::get_registers(tid) {
-            return fail_state_without_fp(tid, &registers, debug, error);
-        }
+    if interrupt_and_stop(tid).is_ok()
+        && let Ok(registers) = linux::get_registers(tid)
+    {
+        return fail_state_without_fp(tid, &registers, debug, error);
     }
     let _ = linux::restore_debug_state(tid, debug);
     CallOutcome {

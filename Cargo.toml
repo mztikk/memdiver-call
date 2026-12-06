@@ -10,9 +10,9 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.92"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/mztikk/memdiver-call"
 authors = ["memdiver-call contributors"]
@@ -22,10 +22,10 @@ categories = ["os", "api-bindings", "development-tools::debugging"]
 
 [workspace.dependencies]
 libc = "0.2"
-memdiver = "0.4"
-memdiver-image = "0.4"
-memdiver-call = { version = "0.4.0", path = "memdiver-call" }
-memdiver-call-sys = { version = "0.4.0", path = "memdiver-call-sys" }
+memdiver = "0.5"
+memdiver-image = "0.5"
+memdiver-call = { version = "0.5.0", path = "memdiver-call" }
+memdiver-call-sys = { version = "0.5.0", path = "memdiver-call-sys" }
 windows-sys = { version = "0.59", default-features = false }
 
 [workspace.lints.rust]

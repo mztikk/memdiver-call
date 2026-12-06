@@ -42,16 +42,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Finds the fixture binary next to this example's executable.
 fn fixture_path() -> PathBuf {
     let name = format!("memdiver-call-fixture{}", std::env::consts::EXE_SUFFIX);
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            for candidate in [
-                directory.join(&name),
-                directory.join("..").join(&name),
-                directory.join("..").join("..").join(&name),
-            ] {
-                if candidate.exists() {
-                    return candidate;
-                }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        for candidate in [
+            directory.join(&name),
+            directory.join("..").join(&name),
+            directory.join("..").join("..").join(&name),
+        ] {
+            if candidate.exists() {
+                return candidate;
             }
         }
     }

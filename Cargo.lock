@@ -27,15 +27,15 @@ dependencies = [
 
 [[package]]
 name = "hookrys"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dc34149039d84aa808e5331b24a0d280db75b17910f6e4aea40115a35307cb5"
+checksum = "260c0ac2c0984564860d89b98458dd745365e67a7583b971c691c5e64cf78799"
 dependencies = [
  "hookrys-plan",
  "libc",
  "memdiver",
  "thiserror",
- "windows-sys",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -83,9 +83,9 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "memdiver"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef"
+checksum = "0e382b2371f7679f69f0e2812165473a92e113c69b1bf4107eed44cc95db75fa"
 dependencies = [
  "memdiver-core",
  "memdiver-image",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "memdiver-call"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "memdiver",
  "memdiver-call-sys",
@@ -102,11 +102,11 @@ dependencies = [
 
 [[package]]
 name = "memdiver-call-sys"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "libc",
  "memdiver",
- "windows-sys",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -117,14 +117,14 @@ dependencies = [
  "libc",
  "memdiver",
  "memdiver-call",
- "windows-sys",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "memdiver-core"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7b51b9c1720c72149b2dd91c24fdb50b285bf0d24e5da58c3ead3652a10a3b1"
+checksum = "1117cccef582180a8c918be730df7e2591acacf3d831653b374147ee50604716"
 dependencies = [
  "bytemuck",
  "goblin",
@@ -136,16 +136,16 @@ dependencies = [
 
 [[package]]
 name = "memdiver-image"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05d62c60577d702bb7fef3f3bfdfde5caab4545e81240b3dbc44d762cd73310e"
+checksum = "7ae4ceb64171aa65639633044d717730511445311ca65d2fdc98ccf78b1ccb02"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "memdiver-inject"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "memdiver",
  "memdiver-call",
@@ -155,10 +155,10 @@ dependencies = [
 
 [[package]]
 name = "memdiver-inject-sys"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "memdiver",
- "windows-sys",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -174,25 +174,25 @@ dependencies = [
 
 [[package]]
 name = "memdiver-local"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7000a59518738eff3263f9c265d18d60baf68850f9b39cc9eccb1d997b9e667c"
+checksum = "ae04d1fdf5e8a4435333d6a635aecabb8216266a7e16cef569903a1d3db21a6b"
 dependencies = [
  "bytemuck",
  "memdiver-core",
  "memdiver-sys",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "memdiver-sys"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88f851e6cbeccc83e77323ea26252558583f007e96883feaaea81c5a8f899d8f"
+checksum = "8b278873253146662ca24bd65d230df4358fab64c4c72d2bb0c8bc6156c7f9d1"
 dependencies = [
  "bitflags",
  "libc",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -277,12 +277,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "windows-link"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+
+[[package]]
 name = "windows-sys"
 version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.61.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+dependencies = [
+ "windows-link",
 ]
 
 [[package]]

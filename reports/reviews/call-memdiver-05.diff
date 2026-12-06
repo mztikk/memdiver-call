@@ -1,0 +1,742 @@
+# review snapshot: call-memdiver-05
+# base commit: d904a4c405d1a129260e265b60c1d91cee3ba00a
+# branch: main
+
+## changed files (status)
+M	Cargo.lock
+M	Cargo.toml
+M	README.md
+M	STATUS.md
+M	docs/extraction/DECISION_LOG.md
+M	memdiver-call-sys/CHANGELOG.md
+M	memdiver-call-sys/src/lib.rs
+M	memdiver-call-sys/src/linux.rs
+M	memdiver-call-sys/src/wine32.rs
+M	memdiver-call-tests/Cargo.toml
+M	memdiver-call-tests/examples/call_fixture.rs
+M	memdiver-call-tests/tests/common/mod.rs
+M	memdiver-call/CHANGELOG.md
+M	memdiver-call/README.md
+M	memdiver-call/src/caller.rs
+M	memdiver-inject-sys/CHANGELOG.md
+M	memdiver-inject-sys/Cargo.toml
+M	memdiver-inject-tests/Cargo.toml
+M	memdiver-inject/CHANGELOG.md
+M	memdiver-inject/Cargo.toml
+
+## binaries and lockfiles (sha256 of the staged blob)
+04a8a983213714b1a3cc9741d3edd272bc1cbd4a9d5fab00bb7429acebb11af8  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
+-version = "0.1.0"
++version = "0.2.0"
+-checksum = "2dc34149039d84aa808e5331b24a0d280db75b17910f6e4aea40115a35307cb5"
++checksum = "260c0ac2c0984564860d89b98458dd745365e67a7583b971c691c5e64cf78799"
+- "windows-sys",
++ "windows-sys 0.59.0",
+-version = "0.4.0"
++version = "0.5.0"
+-checksum = "7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef"
++checksum = "0e382b2371f7679f69f0e2812165473a92e113c69b1bf4107eed44cc95db75fa"
+-version = "0.4.0"
++version = "0.5.0"
+-version = "0.4.0"
++version = "0.5.0"
+- "windows-sys",
++ "windows-sys 0.59.0",
+- "windows-sys",
++ "windows-sys 0.59.0",
+-version = "0.4.0"
++version = "0.5.0"
+-checksum = "e7b51b9c1720c72149b2dd91c24fdb50b285bf0d24e5da58c3ead3652a10a3b1"
++checksum = "1117cccef582180a8c918be730df7e2591acacf3d831653b374147ee50604716"
+-version = "0.4.0"
++version = "0.5.0"
+-checksum = "05d62c60577d702bb7fef3f3bfdfde5caab4545e81240b3dbc44d762cd73310e"
++checksum = "7ae4ceb64171aa65639633044d717730511445311ca65d2fdc98ccf78b1ccb02"
+-version = "0.4.0"
++version = "0.5.0"
+-version = "0.4.0"
++version = "0.5.0"
+- "windows-sys",
++ "windows-sys 0.59.0",
+-version = "0.4.0"
++version = "0.5.0"
+-checksum = "7000a59518738eff3263f9c265d18d60baf68850f9b39cc9eccb1d997b9e667c"
++checksum = "ae04d1fdf5e8a4435333d6a635aecabb8216266a7e16cef569903a1d3db21a6b"
+- "windows-sys",
++ "windows-sys 0.61.2",
+-version = "0.4.0"
++version = "0.5.0"
+-checksum = "88f851e6cbeccc83e77323ea26252558583f007e96883feaaea81c5a8f899d8f"
++checksum = "8b278873253146662ca24bd65d230df4358fab64c4c72d2bb0c8bc6156c7f9d1"
+- "windows-sys",
++ "windows-sys 0.61.2",
++[[package]]
++name = "windows-link"
++version = "0.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
++name = "windows-sys"
++version = "0.61.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
++dependencies = [
++ "windows-link",
++]
++[[package]]
+-version = "0.4.0"
++version = "0.5.0"
+-rust-version = "1.85"
++rust-version = "1.92"
+-memdiver = "0.4"
+-memdiver-image = "0.4"
+-memdiver-call = { version = "0.4.0", path = "memdiver-call" }
+-memdiver-call-sys = { version = "0.4.0", path = "memdiver-call-sys" }
++memdiver = "0.5"
++memdiver-image = "0.5"
++memdiver-call = { version = "0.5.0", path = "memdiver-call" }
++memdiver-call-sys = { version = "0.5.0", path = "memdiver-call-sys" }
+-hookrys = { version = "0.1", optional = true }
++hookrys = { version = "0.2", optional = true }
++    # `CreateRemoteThread` and `CreateFileW` are gated on this feature. Like
++    # `Win32_System_Kernel` below, it used to arrive only through memdiver 0.4's
++    # windows-sys 0.59 and is declared here since memdiver 0.5 uses 0.61.
++    "Win32_Security",
++    # `CONTEXT`, `GetThreadContext` and `SetThreadContext` are gated on this
++    # feature for every Windows target. memdiver 0.4 enabled it through feature
++    # unification; memdiver 0.5 uses windows-sys 0.61, so it is declared here.
++    "Win32_System_Kernel",
+-memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
+-memdiver-inject = { path = "../memdiver-inject", version = "0.4.0" }
++memdiver-inject = { path = "../memdiver-inject", version = "0.5.0" }
+-memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
+-memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.4.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
++memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.5.0" }
+
+## unsafe delta (added/removed lines mentioning unsafe)
+(none)
+
+### BEGIN DIFF
+diff --git a/Cargo.lock b/Cargo.lock
+index 2cff27d..538bae3 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -27,15 +27,15 @@ dependencies = [
+ 
+ [[package]]
+ name = "hookrys"
+-version = "0.1.0"
++version = "0.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2dc34149039d84aa808e5331b24a0d280db75b17910f6e4aea40115a35307cb5"
++checksum = "260c0ac2c0984564860d89b98458dd745365e67a7583b971c691c5e64cf78799"
+ dependencies = [
+  "hookrys-plan",
+  "libc",
+  "memdiver",
+  "thiserror",
+- "windows-sys",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -83,9 +83,9 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+ 
+ [[package]]
+ name = "memdiver"
+-version = "0.4.0"
++version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7727cc116997fbc340a3678a5fb3201e82c92b28c981d5d27ce086e544f9edef"
++checksum = "0e382b2371f7679f69f0e2812165473a92e113c69b1bf4107eed44cc95db75fa"
+ dependencies = [
+  "memdiver-core",
+  "memdiver-image",
+@@ -94,7 +94,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-call"
+-version = "0.4.0"
++version = "0.5.0"
+ dependencies = [
+  "memdiver",
+  "memdiver-call-sys",
+@@ -102,11 +102,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-call-sys"
+-version = "0.4.0"
++version = "0.5.0"
+ dependencies = [
+  "libc",
+  "memdiver",
+- "windows-sys",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -117,14 +117,14 @@ dependencies = [
+  "libc",
+  "memdiver",
+  "memdiver-call",
+- "windows-sys",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+ name = "memdiver-core"
+-version = "0.4.0"
++version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e7b51b9c1720c72149b2dd91c24fdb50b285bf0d24e5da58c3ead3652a10a3b1"
++checksum = "1117cccef582180a8c918be730df7e2591acacf3d831653b374147ee50604716"
+ dependencies = [
+  "bytemuck",
+  "goblin",
+@@ -136,16 +136,16 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-image"
+-version = "0.4.0"
++version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "05d62c60577d702bb7fef3f3bfdfde5caab4545e81240b3dbc44d762cd73310e"
++checksum = "7ae4ceb64171aa65639633044d717730511445311ca65d2fdc98ccf78b1ccb02"
+ dependencies = [
+  "thiserror",
+ ]
+ 
+ [[package]]
+ name = "memdiver-inject"
+-version = "0.4.0"
++version = "0.5.0"
+ dependencies = [
+  "memdiver",
+  "memdiver-call",
+@@ -155,10 +155,10 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-inject-sys"
+-version = "0.4.0"
++version = "0.5.0"
+ dependencies = [
+  "memdiver",
+- "windows-sys",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -174,25 +174,25 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-local"
+-version = "0.4.0"
++version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7000a59518738eff3263f9c265d18d60baf68850f9b39cc9eccb1d997b9e667c"
++checksum = "ae04d1fdf5e8a4435333d6a635aecabb8216266a7e16cef569903a1d3db21a6b"
+ dependencies = [
+  "bytemuck",
+  "memdiver-core",
+  "memdiver-sys",
+- "windows-sys",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+ name = "memdiver-sys"
+-version = "0.4.0"
++version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "88f851e6cbeccc83e77323ea26252558583f007e96883feaaea81c5a8f899d8f"
++checksum = "8b278873253146662ca24bd65d230df4358fab64c4c72d2bb0c8bc6156c7f9d1"
+ dependencies = [
+  "bitflags",
+  "libc",
+- "windows-sys",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -276,6 +276,12 @@ version = "1.0.27"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+ 
++[[package]]
++name = "windows-link"
++version = "0.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
++
+ [[package]]
+ name = "windows-sys"
+ version = "0.59.0"
+@@ -285,6 +291,15 @@ dependencies = [
+  "windows-targets",
+ ]
+ 
++[[package]]
++name = "windows-sys"
++version = "0.61.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
++dependencies = [
++ "windows-link",
++]
++
+ [[package]]
+ name = "windows-targets"
+ version = "0.52.6"
+diff --git a/Cargo.toml b/Cargo.toml
+index 841b36b..614ff20 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,9 +10,9 @@ members = [
+ resolver = "3"
+ 
+ [workspace.package]
+-version = "0.4.0"
++version = "0.5.0"
+ edition = "2024"
+-rust-version = "1.85"
++rust-version = "1.92"
+ license = "MIT OR Apache-2.0"
+ repository = "https://github.com/mztikk/memdiver-call"
+ authors = ["memdiver-call contributors"]
+@@ -22,10 +22,10 @@ categories = ["os", "api-bindings", "development-tools::debugging"]
+ 
+ [workspace.dependencies]
+ libc = "0.2"
+-memdiver = "0.4"
+-memdiver-image = "0.4"
+-memdiver-call = { version = "0.4.0", path = "memdiver-call" }
+-memdiver-call-sys = { version = "0.4.0", path = "memdiver-call-sys" }
++memdiver = "0.5"
++memdiver-image = "0.5"
++memdiver-call = { version = "0.5.0", path = "memdiver-call" }
++memdiver-call-sys = { version = "0.5.0", path = "memdiver-call-sys" }
+ windows-sys = { version = "0.59", default-features = false }
+ 
+ [workspace.lints.rust]
+diff --git a/README.md b/README.md
+index 7e0c252..969405f 100644
+--- a/README.md
++++ b/README.md
+@@ -5,7 +5,7 @@ An independent implementation of remote function calls on top of
+ local process on Linux `x86_64` and Windows `x86_64`/`x86`.
+ 
+ This repository is **not** a member of the `memdiver` workspace. It depends on
+-the published `memdiver = "0.4"` facade only and does not modify, fork, vendor,
++the published `memdiver = "0.5"` facade only and does not modify, fork, vendor,
+ or patch `memdiver`.
+ 
+ ## Layout
+diff --git a/STATUS.md b/STATUS.md
+index 9463e3a..567a04e 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,18 +1,9 @@
+ # Extraction status
+ 
+-- Previous pushed commit: `126ba25`
+-  (`call: fail fast on an undispatched exception during a held call`).
+-- Previous review task: `call-wine-undispatched-exception`.
+-- Current task: `call-wine-exc-repro-tests` — memdiver-call regression tests for
+-  the `126ba25` fix, outside the I0–I6 phases: a deterministic native-Linux wedge
+-  test (`remote_call::a_held_fault_loop_fails_as_undispatched_exception`, a
+-  non-resolving `SIGSEGV` handler plus `fixture_wedge`) and an opt-in, faithful
+-  32-bit Wine-under-hookrys reproduction (new feature-gated fixture
+-  `memdiver-call-wine-exc-fixture`; `hookrys`/`windows-sys` are optional,
+-  Windows-target-only dev-dependencies behind `wine32-tests`, so the host and
+-  default Windows gates stay lean). Building it established the crash is
+-  32-bit-Wine-specific and that `hookrys`'s default `Redirect` is enough to
+-  trigger it; recorded in `docs/wine-undispatched-exception.md`.
++- Previous pushed commit: `d904a4c`
++  (`call-tests: reproduce and regress the Wine undispatched-exception wedge`).
++- Previous review task: `call-wine-exc-repro-tests`.
++- Current task: `call-memdiver-05` (DL-013) moves the workspace to the published memdiver 0.5.0 and hookrys 0.2.0 and releases all four crates as 0.5.0 with MSRV 1.92. memdiver-inject-sys declares `Win32_Security` and `Win32_System_Kernel`, and eight nested `if`s become let-chains for the new MSRV. Publishing follows the approved, pushed commit under the owner authorization in DL-013 item 5. Owner follow-up (DL-013 item 6): the CI MSRV job still pins Rust 1.85 and needs 1.92.
+ - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
+   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
+   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
+@@ -22,7 +13,7 @@
+   fixtures; every commit requires a blocking extraction review
+   (`extraction-review-gate`) with a budget of at most 5 reviews per commit
+   (DL-011; the reviewer is told `Review N of 5`), no written-evidence layer and a
+-  reviewer that reports only concrete defects (DL-012); nothing is published — the owner publishes in
++  reviewer that reports only concrete defects (DL-012); nothing is published by agents except the 0.5.0 cascade the owner authorized in DL-013 item 5 — the owner publishes in
+   the order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
+   (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only
+   against fixture processes started by the tests. DL-003: the wine32 suite
+diff --git a/docs/extraction/DECISION_LOG.md b/docs/extraction/DECISION_LOG.md
+index e3e8164..a25ec88 100644
+--- a/docs/extraction/DECISION_LOG.md
++++ b/docs/extraction/DECISION_LOG.md
+@@ -266,3 +266,16 @@ and `AGENTS.md`.
+ 5. Unchanged: independent read-only review of every commit, the 5-review cap (DL-011), BLOCKER/MAJOR block approval, and the AGENTS.md invariants.
+ 6. Files changed: `.agents/skills/extraction-review-gate/SKILL.md`, `.agents/skills/extraction-reviewer/SKILL.md`, the four `extraction-reviewer.md` agent files (`.agents/`, `.claude/`, `.omp/`, `.kimi-code/`), `docs/extraction/DECISION_LOG.md`, `STATUS.md` and `AGENTS.md` (one sentence)
+ 7. Existing files under `reports/` stay as history. Reversible by reverting this change.
++
++## DL-013 — memdiver 0.5 dependency and the 0.5.0 releases (task `call-memdiver-05`)
++
++1. memdiver 0.5.0 and hookrys 0.2.0 were published to crates.io on 2026-12-06. memdiver 0.5 adds the base-relocation reader the owner requested for Shenlong. Its breaking changes are: `memdiver_image::PeError` is non-exhaustive with new variants, windows-sys moves to 0.61, and the MSRV is Rust 1.92. The owner chose a cascade release so no process links two memdiver copies: memdiver 0.5.0, hookrys 0.2.0, then this workspace.
++2. All four published crates move to 0.5.0 on `memdiver = "0.5"` and `memdiver-image = "0.5"`, with `rust-version = "1.92"`. No `[patch]` is committed, and `Cargo.lock` resolves the registry releases. `memdiver-call-tests` moves its optional `hookrys` to 0.2, so the wine-exc fixture links one memdiver.
++3. `memdiver-inject-sys` declares `Win32_Security` (for `CreateRemoteThread` and `CreateFileW`) and `Win32_System_Kernel` (for its thread-context calls). It had both only through unification with memdiver 0.4's windows-sys 0.59, and without them its Windows build fails with E0432. `just windows-check` builds `--workspace`, which unifies in `memdiver-call-sys`'s own `Win32_Security` and hid the first gap. Review 1 found it, so this release also checks each published crate on its own for both Windows targets (`cargo check -p <crate> --all-targets --target <t>`).
++4. At the new MSRV, clippy's `collapsible_if` applies to let-chains. Eight nested `if`s were rewritten as let-chains by `cargo clippy --fix`, restricted to that lint, with the same evaluation order and no behaviour change:
++   - five in `memdiver-call-sys`;
++   - one in `memdiver-call`;
++   - two in `memdiver-call-tests`.
++5. Publishing: DL-002 and `AGENTS.md` say the owner publishes. For this cascade the owner explicitly authorized the agent, in their own conversation on 2026-12-06, to push `main` and run `cargo publish` after the approved commit; they chose "Yes, push and publish" over "Push only, I publish". The order is `memdiver-call-sys`, `memdiver-call`, `memdiver-inject-sys`, `memdiver-inject`, all 0.5.0. The authorization covers this release only; DL-002's standing rule is unchanged.
++6. Owner follow-up: `.github/workflows/ci.yml` still pins its MSRV job to Rust 1.85, so that job fails from this release on (memdiver 0.5 needs 1.92). `AGENTS.md` keeps workflow changes with the owner, so the agent did not change the pin. The owner should move it to 1.92.
++
+diff --git a/memdiver-call-sys/CHANGELOG.md b/memdiver-call-sys/CHANGELOG.md
+index 9b8f0c2..3b8a97a 100644
+--- a/memdiver-call-sys/CHANGELOG.md
++++ b/memdiver-call-sys/CHANGELOG.md
+@@ -4,6 +4,17 @@ All notable changes to `memdiver-call-sys` are documented here. The format
+ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
+ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.5.0] - 2026-12-06
++
++### Changed
++
++- Upgrade the `memdiver` dependency from 0.4 to 0.5.0. Public signatures carry
++  `memdiver` types (`&Process` parameters), so consumers must also move to
++  `memdiver` 0.5.
++- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires. With it, clippy's
++  `collapsible_if` applies to let-chains, so five nested `if`s are written as
++  let-chains with the same evaluation order; no behaviour change.
++
+ ## [0.4.0] - 2026-11-29
+ 
+ ### Changed
+diff --git a/memdiver-call-sys/src/lib.rs b/memdiver-call-sys/src/lib.rs
+index 1bd5ab7..95261fb 100644
+--- a/memdiver-call-sys/src/lib.rs
++++ b/memdiver-call-sys/src/lib.rs
+@@ -96,10 +96,10 @@ pub(crate) struct Failures(Option<SysError>);
+ impl Failures {
+     /// Records a failure if no earlier one was recorded.
+     pub(crate) fn record(&mut self, result: Result<(), SysError>) {
+-        if self.0.is_none() {
+-            if let Err(error) = result {
+-                self.0 = Some(error);
+-            }
++        if self.0.is_none()
++            && let Err(error) = result
++        {
++            self.0 = Some(error);
+         }
+     }
+ 
+diff --git a/memdiver-call-sys/src/linux.rs b/memdiver-call-sys/src/linux.rs
+index 2f00fbe..c988147 100644
+--- a/memdiver-call-sys/src/linux.rs
++++ b/memdiver-call-sys/src/linux.rs
+@@ -929,13 +929,13 @@ pub(crate) fn ptrace_raw(
+     };
+     if result == -1 {
+         let error = io::Error::last_os_error();
+-        if let Some(code) = error.raw_os_error() {
+-            if code != 0 {
+-                return Err(SysError::Platform(OsFailure::new(
+-                    operation,
+-                    i64::from(code),
+-                )));
+-            }
++        if let Some(code) = error.raw_os_error()
++            && code != 0
++        {
++            return Err(SysError::Platform(OsFailure::new(
++                operation,
++                i64::from(code),
++            )));
+         }
+     }
+     Ok(result)
+diff --git a/memdiver-call-sys/src/wine32.rs b/memdiver-call-sys/src/wine32.rs
+index 8ed67bc..b998782 100644
+--- a/memdiver-call-sys/src/wine32.rs
++++ b/memdiver-call-sys/src/wine32.rs
+@@ -308,14 +308,14 @@ fn run(attached: &mut Attached, process: &Process, spec: &CallSpec<'_>) -> CallO
+     ) {
+         return fail_detached(tid, error);
+     }
+-    if let Some(safe_point) = safe_point {
+-        if let Err(error) = linux::ensure_executable(
++    if let Some(safe_point) = safe_point
++        && let Err(error) = linux::ensure_executable(
+             &regions,
+             safe_point,
+             "the safe point is not in an executable region",
+-        ) {
+-            return fail_detached(tid, error);
+-        }
++        )
++    {
++        return fail_detached(tid, error);
+     }
+ 
+     // Choose the stop to make the call from. The state saved for the final
+@@ -614,10 +614,10 @@ fn poll(tid: libc::pid_t, deadline: Option<Instant>) -> Result<Poll, SysError> {
+             return Err(linux::platform("waitpid", &error));
+         }
+         if result == 0 {
+-            if let Some(deadline) = deadline {
+-                if Instant::now() >= deadline {
+-                    return Ok(Poll::TimedOut);
+-                }
++            if let Some(deadline) = deadline
++                && Instant::now() >= deadline
++            {
++                return Ok(Poll::TimedOut);
+             }
+             std::thread::sleep(POLL_INTERVAL);
+             continue;
+@@ -674,10 +674,10 @@ fn fail_after_wait(tid: libc::pid_t, debug: &DebugState, error: SysError) -> Cal
+     if let Ok(registers) = linux::get_registers(tid) {
+         return fail_state_without_fp(tid, &registers, debug, error);
+     }
+-    if interrupt_and_stop(tid).is_ok() {
+-        if let Ok(registers) = linux::get_registers(tid) {
+-            return fail_state_without_fp(tid, &registers, debug, error);
+-        }
++    if interrupt_and_stop(tid).is_ok()
++        && let Ok(registers) = linux::get_registers(tid)
++    {
++        return fail_state_without_fp(tid, &registers, debug, error);
+     }
+     let _ = linux::restore_debug_state(tid, debug);
+     CallOutcome {
+diff --git a/memdiver-call-tests/Cargo.toml b/memdiver-call-tests/Cargo.toml
+index 362596c..5914794 100644
+--- a/memdiver-call-tests/Cargo.toml
++++ b/memdiver-call-tests/Cargo.toml
+@@ -24,7 +24,7 @@ libc.workspace = true
+ # for the Windows targets under the wine32-tests feature; these stay out of the
+ # host and default Windows builds.
+ [target.'cfg(windows)'.dependencies]
+-hookrys = { version = "0.1", optional = true }
++hookrys = { version = "0.2", optional = true }
+ windows-sys = { version = "0.59", optional = true, features = [
+     "Win32_Foundation",
+     "Win32_System_Diagnostics_Debug",
+diff --git a/memdiver-call-tests/examples/call_fixture.rs b/memdiver-call-tests/examples/call_fixture.rs
+index ab92934..e26f78a 100644
+--- a/memdiver-call-tests/examples/call_fixture.rs
++++ b/memdiver-call-tests/examples/call_fixture.rs
+@@ -42,16 +42,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+ /// Finds the fixture binary next to this example's executable.
+ fn fixture_path() -> PathBuf {
+     let name = format!("memdiver-call-fixture{}", std::env::consts::EXE_SUFFIX);
+-    if let Ok(executable) = std::env::current_exe() {
+-        if let Some(directory) = executable.parent() {
+-            for candidate in [
+-                directory.join(&name),
+-                directory.join("..").join(&name),
+-                directory.join("..").join("..").join(&name),
+-            ] {
+-                if candidate.exists() {
+-                    return candidate;
+-                }
++    if let Ok(executable) = std::env::current_exe()
++        && let Some(directory) = executable.parent()
++    {
++        for candidate in [
++            directory.join(&name),
++            directory.join("..").join(&name),
++            directory.join("..").join("..").join(&name),
++        ] {
++            if candidate.exists() {
++                return candidate;
+             }
+         }
+     }
+diff --git a/memdiver-call-tests/tests/common/mod.rs b/memdiver-call-tests/tests/common/mod.rs
+index 6bfb53b..0f34537 100644
+--- a/memdiver-call-tests/tests/common/mod.rs
++++ b/memdiver-call-tests/tests/common/mod.rs
+@@ -186,12 +186,12 @@ impl Drop for Fixture {
+ /// a Windows path, so the sibling lookup wins there.
+ fn fixture_path() -> PathBuf {
+     let name = format!("memdiver-call-fixture{}", std::env::consts::EXE_SUFFIX);
+-    if let Ok(executable) = std::env::current_exe() {
+-        if let Some(directory) = executable.parent() {
+-            for candidate in [directory.join(&name), directory.join("..").join(&name)] {
+-                if candidate.exists() {
+-                    return candidate;
+-                }
++    if let Ok(executable) = std::env::current_exe()
++        && let Some(directory) = executable.parent()
++    {
++        for candidate in [directory.join(&name), directory.join("..").join(&name)] {
++            if candidate.exists() {
++                return candidate;
+             }
+         }
+     }
+diff --git a/memdiver-call/CHANGELOG.md b/memdiver-call/CHANGELOG.md
+index 9ed5180..f4100ac 100644
+--- a/memdiver-call/CHANGELOG.md
++++ b/memdiver-call/CHANGELOG.md
+@@ -4,6 +4,17 @@ All notable changes to `memdiver-call` are documented here. The format follows
+ [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+ [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.5.0] - 2026-12-06
++
++### Changed
++
++- Upgrade the public `memdiver` dependency from 0.4 to 0.5.0. `memdiver-call`
++  re-exports `memdiver::Address` and `memdiver::Process`, so downstream crates
++  must also move to `memdiver` 0.5. The only source change is one nested `if`
++  in `RemoteCaller::call` written as a let-chain, which clippy requires at the
++  new MSRV; behaviour and the rest of the public API are identical to 0.4.0.
++- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires.
++
+ ## [0.4.0] - 2026-11-29
+ 
+ ### Changed
+diff --git a/memdiver-call/README.md b/memdiver-call/README.md
+index c84341a..8fd9044 100644
+--- a/memdiver-call/README.md
++++ b/memdiver-call/README.md
+@@ -384,7 +384,7 @@ exit, and serialized concurrent calls.
+ 
+ ## MSRV and licensing
+ 
+-Rust 1.85 (edition 2024). Licensed under MIT OR Apache-2.0.
++Rust 1.92 (edition 2024). Licensed under MIT OR Apache-2.0.
+ 
+ ## Version
+ 
+diff --git a/memdiver-call/src/caller.rs b/memdiver-call/src/caller.rs
+index 831e222..d8bd7db 100644
+--- a/memdiver-call/src/caller.rs
++++ b/memdiver-call/src/caller.rs
+@@ -362,13 +362,13 @@ impl RemoteCaller {
+                 });
+             }
+         }
+-        if let Some(tid) = options.thread() {
+-            if tid != self.process.pid() {
+-                return Err(Error::Unsupported {
+-                    operation: "call",
+-                    reason: "only the main thread (TID == PID) is supported",
+-                });
+-            }
++        if let Some(tid) = options.thread()
++            && tid != self.process.pid()
++        {
++            return Err(Error::Unsupported {
++                operation: "call",
++                reason: "only the main thread (TID == PID) is supported",
++            });
+         }
+         if let Some(safe_point) = options.safe_point() {
+             if safe_point.is_null() {
+diff --git a/memdiver-inject-sys/CHANGELOG.md b/memdiver-inject-sys/CHANGELOG.md
+index 85b0950..ff37b0b 100644
+--- a/memdiver-inject-sys/CHANGELOG.md
++++ b/memdiver-inject-sys/CHANGELOG.md
+@@ -4,6 +4,20 @@ All notable changes to `memdiver-inject-sys` are documented here. The
+ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.5.0] - 2026-12-06
++
++### Changed
++
++- Upgrade the `memdiver` dependency from 0.4 to 0.5.0. Consumers must also move
++  to `memdiver` 0.5.
++- The `windows-sys` 0.59 dependency now declares `Win32_Security` (needed by
++  `CreateRemoteThread` and `CreateFileW`) and `Win32_System_Kernel` (needed by
++  `CONTEXT`, `GetThreadContext` and `SetThreadContext`) on every Windows target.
++  Both used to arrive only through `memdiver` 0.4's own `windows-sys` 0.59;
++  `memdiver` 0.5 uses 0.61, so without them the crate does not build for
++  Windows on its own.
++- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires.
++
+ ## [0.4.0] - 2026-11-30
+ 
+ Initial release: the unsafe platform mechanism behind `memdiver-inject`
+diff --git a/memdiver-inject-sys/Cargo.toml b/memdiver-inject-sys/Cargo.toml
+index 4a6db38..1266855 100644
+--- a/memdiver-inject-sys/Cargo.toml
++++ b/memdiver-inject-sys/Cargo.toml
+@@ -19,9 +19,17 @@ path = "src/lib.rs"
+ memdiver.workspace = true
+ windows-sys = { workspace = true, features = [
+     "Win32_Foundation",
++    # `CreateRemoteThread` and `CreateFileW` are gated on this feature. Like
++    # `Win32_System_Kernel` below, it used to arrive only through memdiver 0.4's
++    # windows-sys 0.59 and is declared here since memdiver 0.5 uses 0.61.
++    "Win32_Security",
+     "Win32_Storage_FileSystem",
+     "Win32_System_Diagnostics_Debug",
+     "Win32_System_Diagnostics_ToolHelp",
++    # `CONTEXT`, `GetThreadContext` and `SetThreadContext` are gated on this
++    # feature for every Windows target. memdiver 0.4 enabled it through feature
++    # unification; memdiver 0.5 uses windows-sys 0.61, so it is declared here.
++    "Win32_System_Kernel",
+     "Win32_System_LibraryLoader",
+     "Win32_System_Memory",
+     "Win32_System_Threading",
+diff --git a/memdiver-inject-tests/Cargo.toml b/memdiver-inject-tests/Cargo.toml
+index b9bf0b7..163d894 100644
+--- a/memdiver-inject-tests/Cargo.toml
++++ b/memdiver-inject-tests/Cargo.toml
+@@ -14,9 +14,9 @@ wine32-tests = []
+ 
+ [dependencies]
+ memdiver.workspace = true
+-memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
+ memdiver-image.workspace = true
+-memdiver-inject = { path = "../memdiver-inject", version = "0.4.0" }
++memdiver-inject = { path = "../memdiver-inject", version = "0.5.0" }
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+ libc.workspace = true
+diff --git a/memdiver-inject/CHANGELOG.md b/memdiver-inject/CHANGELOG.md
+index 6f708c9..5169ce5 100644
+--- a/memdiver-inject/CHANGELOG.md
++++ b/memdiver-inject/CHANGELOG.md
+@@ -4,6 +4,18 @@ All notable changes to `memdiver-inject` are documented here. The format
+ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
+ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.5.0] - 2026-12-06
++
++### Changed
++
++- Upgrade the `memdiver` and `memdiver-image` dependencies from 0.4 to 0.5.0
++  and `memdiver-call` to 0.5.0. `Error::Pe` carries `memdiver_image::PeError`,
++  which is `#[non_exhaustive]` in 0.5 and has the new `BadRelocations` and
++  `CannotRelocate` variants; the injector never produces them, but a `match` on
++  the inner `PeError` needs a wildcard arm. Consumers must also move to
++  `memdiver` 0.5.
++- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires.
++
+ ## [0.4.0] - 2026-11-30
+ 
+ Initial release: the home of PE manual mapping and DLL injection mechanics
+diff --git a/memdiver-inject/Cargo.toml b/memdiver-inject/Cargo.toml
+index ac628df..b2b1199 100644
+--- a/memdiver-inject/Cargo.toml
++++ b/memdiver-inject/Cargo.toml
+@@ -16,8 +16,8 @@ path = "src/lib.rs"
+ 
+ [dependencies]
+ memdiver.workspace = true
+-memdiver-call = { path = "../memdiver-call", version = "0.4.0" }
+-memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.4.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
++memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.5.0" }
+ memdiver-image.workspace = true
+ 
+ [lints]
+### END DIFF

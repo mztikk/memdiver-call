@@ -4,6 +4,18 @@ All notable changes to `memdiver-inject` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-06
+
+### Changed
+
+- Upgrade the `memdiver` and `memdiver-image` dependencies from 0.4 to 0.5.0
+  and `memdiver-call` to 0.5.0. `Error::Pe` carries `memdiver_image::PeError`,
+  which is `#[non_exhaustive]` in 0.5 and has the new `BadRelocations` and
+  `CannotRelocate` variants; the injector never produces them, but a `match` on
+  the inner `PeError` needs a wildcard arm. Consumers must also move to
+  `memdiver` 0.5.
+- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires.
+
 ## [0.4.0] - 2026-11-30
 
 Initial release: the home of PE manual mapping and DLL injection mechanics

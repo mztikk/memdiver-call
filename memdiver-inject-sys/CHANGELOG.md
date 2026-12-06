@@ -4,6 +4,20 @@ All notable changes to `memdiver-inject-sys` are documented here. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-06
+
+### Changed
+
+- Upgrade the `memdiver` dependency from 0.4 to 0.5.0. Consumers must also move
+  to `memdiver` 0.5.
+- The `windows-sys` 0.59 dependency now declares `Win32_Security` (needed by
+  `CreateRemoteThread` and `CreateFileW`) and `Win32_System_Kernel` (needed by
+  `CONTEXT`, `GetThreadContext` and `SetThreadContext`) on every Windows target.
+  Both used to arrive only through `memdiver` 0.4's own `windows-sys` 0.59;
+  `memdiver` 0.5 uses 0.61, so without them the crate does not build for
+  Windows on its own.
+- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires.
+
 ## [0.4.0] - 2026-11-30
 
 Initial release: the unsafe platform mechanism behind `memdiver-inject`

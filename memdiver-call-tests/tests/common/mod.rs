@@ -186,12 +186,12 @@ impl Drop for Fixture {
 /// a Windows path, so the sibling lookup wins there.
 fn fixture_path() -> PathBuf {
     let name = format!("memdiver-call-fixture{}", std::env::consts::EXE_SUFFIX);
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            for candidate in [directory.join(&name), directory.join("..").join(&name)] {
-                if candidate.exists() {
-                    return candidate;
-                }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        for candidate in [directory.join(&name), directory.join("..").join(&name)] {
+            if candidate.exists() {
+                return candidate;
             }
         }
     }

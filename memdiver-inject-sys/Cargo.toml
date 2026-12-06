@@ -19,9 +19,17 @@ path = "src/lib.rs"
 memdiver.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    # `CreateRemoteThread` and `CreateFileW` are gated on this feature. Like
+    # `Win32_System_Kernel` below, it used to arrive only through memdiver 0.4's
+    # windows-sys 0.59 and is declared here since memdiver 0.5 uses 0.61.
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
+    # `CONTEXT`, `GetThreadContext` and `SetThreadContext` are gated on this
+    # feature for every Windows target. memdiver 0.4 enabled it through feature
+    # unification; memdiver 0.5 uses windows-sys 0.61, so it is declared here.
+    "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Threading",

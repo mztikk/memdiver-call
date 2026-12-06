@@ -929,13 +929,13 @@ pub(crate) fn ptrace_raw(
     };
     if result == -1 {
         let error = io::Error::last_os_error();
-        if let Some(code) = error.raw_os_error() {
-            if code != 0 {
-                return Err(SysError::Platform(OsFailure::new(
-                    operation,
-                    i64::from(code),
-                )));
-            }
+        if let Some(code) = error.raw_os_error()
+            && code != 0
+        {
+            return Err(SysError::Platform(OsFailure::new(
+                operation,
+                i64::from(code),
+            )));
         }
     }
     Ok(result)

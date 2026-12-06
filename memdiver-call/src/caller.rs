@@ -362,13 +362,13 @@ impl RemoteCaller {
                 });
             }
         }
-        if let Some(tid) = options.thread() {
-            if tid != self.process.pid() {
-                return Err(Error::Unsupported {
-                    operation: "call",
-                    reason: "only the main thread (TID == PID) is supported",
-                });
-            }
+        if let Some(tid) = options.thread()
+            && tid != self.process.pid()
+        {
+            return Err(Error::Unsupported {
+                operation: "call",
+                reason: "only the main thread (TID == PID) is supported",
+            });
         }
         if let Some(safe_point) = options.safe_point() {
             if safe_point.is_null() {

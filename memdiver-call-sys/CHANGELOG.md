@@ -4,6 +4,17 @@ All notable changes to `memdiver-call-sys` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-06
+
+### Changed
+
+- Upgrade the `memdiver` dependency from 0.4 to 0.5.0. Public signatures carry
+  `memdiver` types (`&Process` parameters), so consumers must also move to
+  `memdiver` 0.5.
+- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires. With it, clippy's
+  `collapsible_if` applies to let-chains, so five nested `if`s are written as
+  let-chains with the same evaluation order; no behaviour change.
+
 ## [0.4.0] - 2026-11-29
 
 ### Changed

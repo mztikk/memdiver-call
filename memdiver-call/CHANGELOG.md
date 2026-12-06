@@ -4,6 +4,17 @@ All notable changes to `memdiver-call` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-06
+
+### Changed
+
+- Upgrade the public `memdiver` dependency from 0.4 to 0.5.0. `memdiver-call`
+  re-exports `memdiver::Address` and `memdiver::Process`, so downstream crates
+  must also move to `memdiver` 0.5. The only source change is one nested `if`
+  in `RemoteCaller::call` written as a let-chain, which clippy requires at the
+  new MSRV; behaviour and the rest of the public API are identical to 0.4.0.
+- The MSRV is now Rust 1.92, which `memdiver` 0.5 requires.
+
 ## [0.4.0] - 2026-11-29
 
 ### Changed

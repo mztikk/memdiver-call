@@ -266,3 +266,16 @@ and `AGENTS.md`.
 5. Unchanged: independent read-only review of every commit, the 5-review cap (DL-011), BLOCKER/MAJOR block approval, and the AGENTS.md invariants.
 6. Files changed: `.agents/skills/extraction-review-gate/SKILL.md`, `.agents/skills/extraction-reviewer/SKILL.md`, the four `extraction-reviewer.md` agent files (`.agents/`, `.claude/`, `.omp/`, `.kimi-code/`), `docs/extraction/DECISION_LOG.md`, `STATUS.md` and `AGENTS.md` (one sentence)
 7. Existing files under `reports/` stay as history. Reversible by reverting this change.
+
+## DL-013 — memdiver 0.5 dependency and the 0.5.0 releases (task `call-memdiver-05`)
+
+1. memdiver 0.5.0 and hookrys 0.2.0 were published to crates.io on 2026-12-06. memdiver 0.5 adds the base-relocation reader the owner requested for Shenlong. Its breaking changes are: `memdiver_image::PeError` is non-exhaustive with new variants, windows-sys moves to 0.61, and the MSRV is Rust 1.92. The owner chose a cascade release so no process links two memdiver copies: memdiver 0.5.0, hookrys 0.2.0, then this workspace.
+2. All four published crates move to 0.5.0 on `memdiver = "0.5"` and `memdiver-image = "0.5"`, with `rust-version = "1.92"`. No `[patch]` is committed, and `Cargo.lock` resolves the registry releases. `memdiver-call-tests` moves its optional `hookrys` to 0.2, so the wine-exc fixture links one memdiver.
+3. `memdiver-inject-sys` declares `Win32_Security` (for `CreateRemoteThread` and `CreateFileW`) and `Win32_System_Kernel` (for its thread-context calls). It had both only through unification with memdiver 0.4's windows-sys 0.59, and without them its Windows build fails with E0432. `just windows-check` builds `--workspace`, which unifies in `memdiver-call-sys`'s own `Win32_Security` and hid the first gap. Review 1 found it, so this release also checks each published crate on its own for both Windows targets (`cargo check -p <crate> --all-targets --target <t>`).
+4. At the new MSRV, clippy's `collapsible_if` applies to let-chains. Eight nested `if`s were rewritten as let-chains by `cargo clippy --fix`, restricted to that lint, with the same evaluation order and no behaviour change:
+   - five in `memdiver-call-sys`;
+   - one in `memdiver-call`;
+   - two in `memdiver-call-tests`.
+5. Publishing: DL-002 and `AGENTS.md` say the owner publishes. For this cascade the owner explicitly authorized the agent, in their own conversation on 2026-12-06, to push `main` and run `cargo publish` after the approved commit; they chose "Yes, push and publish" over "Push only, I publish". The order is `memdiver-call-sys`, `memdiver-call`, `memdiver-inject-sys`, `memdiver-inject`, all 0.5.0. The authorization covers this release only; DL-002's standing rule is unchanged.
+6. Owner follow-up: `.github/workflows/ci.yml` still pins its MSRV job to Rust 1.85, so that job fails from this release on (memdiver 0.5 needs 1.92). `AGENTS.md` keeps workflow changes with the owner, so the agent did not change the pin. The owner should move it to 1.92.
+

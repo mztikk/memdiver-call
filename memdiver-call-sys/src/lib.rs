@@ -96,10 +96,10 @@ pub(crate) struct Failures(Option<SysError>);
 impl Failures {
     /// Records a failure if no earlier one was recorded.
     pub(crate) fn record(&mut self, result: Result<(), SysError>) {
-        if self.0.is_none() {
-            if let Err(error) = result {
-                self.0 = Some(error);
-            }
+        if self.0.is_none()
+            && let Err(error) = result
+        {
+            self.0 = Some(error);
         }
     }
 
