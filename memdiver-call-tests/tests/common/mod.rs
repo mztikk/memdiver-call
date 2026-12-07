@@ -6,6 +6,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+pub(crate) mod structs;
+
+use structs::StructAddresses;
+
 /// A running fixture process.
 pub(crate) struct Fixture {
     child: Child,
@@ -36,6 +40,11 @@ pub(crate) struct Fixture {
     pub(crate) fmix: u64,
     /// Address of `fixture_fhalf`: an `f32` argument and return.
     pub(crate) fhalf: u64,
+    /// Addresses of the struct-by-value and variadic functions.
+    pub(crate) structs: StructAddresses,
+    /// Address of `fixture_stdcall_struct` (Windows `x86` only).
+    #[cfg(all(windows, target_arch = "x86"))]
+    pub(crate) stdcall_struct: u64,
     /// File name of the fixture module, for `call_export`.
     pub(crate) module: String,
     /// Address of `fixture_stdcall_add` (Windows `x86` only).
@@ -142,6 +151,9 @@ impl Fixture {
             buffer: number("buffer"),
             fmix: number("fmix"),
             fhalf: number("fhalf"),
+            structs: StructAddresses::parse(number),
+            #[cfg(all(windows, target_arch = "x86"))]
+            stdcall_struct: number("sstd"),
             module,
             #[cfg(all(windows, target_arch = "x86"))]
             stdcall: number("stdcall"),

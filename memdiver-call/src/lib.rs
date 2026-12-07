@@ -24,11 +24,15 @@
 //!
 //! - Host and target both `x86_64` on Linux or Windows, or both `x86` on
 //!   Windows. Cross-bitness and WOW64 return [`Error::Unsupported`].
-//! - Up to six arguments, passed in `u64` slots: integers and pointers, and
+//! - Up to six arguments, passed in `u64` slots: integers and pointers,
 //!   `float`/`double` values declared with
-//!   [`CallOptions::with_float_arguments`].
+//!   [`CallOptions::with_float_arguments`], and structs.
 //! - An integer or pointer return value, or a floating-point one declared
 //!   with [`CallOptions::with_float_return`], returned as `u64` bits.
+//! - Structs of up to [`MAX_STRUCT_SIZE`] bytes passed by value
+//!   ([`CallOptions::with_struct_arguments`]) and returned by value
+//!   ([`CallOptions::with_struct_return`] and [`RemoteCaller::call_struct`]),
+//!   and variadic functions ([`CallOptions::with_variadic`]).
 //! - One synchronous call that runs to completion. There is no timeout and no
 //!   cancellation.
 //! - A writable [`memdiver::Process`]. Read-only handles are rejected before
@@ -83,6 +87,73 @@
 //! ```
 //!
 //! An `f32` occupies the low 32 bits of its slot and of the result.
+//!
+//! # Structs by value and variadic functions
+//!
+//! A struct passed by value is described by a [`StructLayout`]: its size, its
+//! alignment, and the scalar field at each offset, which decide where SysV
+//! AMD64 places it. A [`StructValue`] carries its bytes in the target's
+//! layout. The struct argument's `u64` slot is a placeholder and must be 0.
+//! A function that returns a struct is called with
+//! [`RemoteCaller::call_struct`], which returns the struct's bytes:
+//!
+//! ```no_run
+//! # use memdiver::Address;
+//! # use memdiver_call::{CallOptions, Float, RemoteCaller, Scalar, StructLayout, StructValue};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let caller = RemoteCaller::open(4242)?;
+//! // struct Vec2 { float x, y; };
+//! let vec2 = StructLayout::new(8, 4, &[(0, Scalar::F32), (4, Scalar::F32)])?;
+//!
+//! // float length(int id, struct Vec2 v);
+//! let bytes = [3.0f32.to_le_bytes(), 4.0f32.to_le_bytes()].concat();
+//! let options = CallOptions::new()
+//!     .with_struct_arguments(&[(1, StructValue::new(vec2.clone(), &bytes)?)])
+//!     .with_float_return(Float::F32);
+//! let raw = caller.call(Address::new(0x1400_0300), &[7, 0], &options)?;
+//! let length = f32::from_bits(raw as u32);
+//!
+//! // struct Vec2 make(float x, float y);
+//! let options = CallOptions::new()
+//!     .with_float_arguments(&[(0, Float::F32), (1, Float::F32)])
+//!     .with_struct_return(vec2);
+//! let args = [u64::from(1.0f32.to_bits()), u64::from(2.0f32.to_bits())];
+//! let made: Vec<u8> = caller.call_struct(Address::new(0x1400_0400), &args, &options)?;
+//! assert_eq!(made.len(), 8);
+//! # let _ = length;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! SysV AMD64 passes structs of up to 16 bytes in integer and vector
+//! registers by eightbyte and larger ones on the stack; Microsoft x64 passes
+//! structs of 1, 2, 4 or 8 bytes as integers and others by the address of a
+//! copy the backend places in the target; `x86` copies them onto the stack.
+//! Returns come back in registers or through a hidden pointer to a buffer the
+//! backend provides. On `x86`, the cases MSVC and MinGW place differently are
+//! refused: see [`CallOptions::with_struct_arguments`] and
+//! [`CallOptions::with_struct_return`].
+//!
+//! A variadic function such as `sprintf` declares its named parameters with
+//! [`CallOptions::with_variadic`]. C passes a `float` through `...` as a
+//! `double`, so a variadic argument is declared [`Float::F64`]:
+//!
+//! ```no_run
+//! # use memdiver::Address;
+//! # use memdiver_call::{CallOptions, Float, RemoteCaller};
+//! # fn main() -> Result<(), memdiver_call::Error> {
+//! # let caller = RemoteCaller::open(4242)?;
+//! # let (buffer, format) = (0x5000_0000u64, 0x5000_1000u64);
+//! // int sprintf(char *buffer, const char *format, ...);
+//! let options = CallOptions::new()
+//!     .with_variadic(2)
+//!     .with_float_arguments(&[(3, Float::F64)]);
+//! let args = [buffer, format, 42, 2.5f64.to_bits()];
+//! let written = caller.call(Address::new(0x1400_0500), &args, &options)?;
+//! # let _ = written;
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! # In-process calls
 //!
@@ -199,8 +270,9 @@
 //! # Limitations
 //!
 //! No timeout, cancellation, asynchronous calls, or thread hijacking; no SIMD
-//! vector, `long double`, struct-by-value, variadic, or C++ `thiscall` on
-//! `x86_64` support; no general remote allocation or string/struct marshalling;
+//! vector, `long double`, or C++ `thiscall` on `x86_64` support, and no struct
+//! over [`MAX_STRUCT_SIZE`] bytes; no general remote allocation or string
+//! marshalling;
 //! no ARM64; no Linux thread selection beyond the main thread; no `WOW64` or
 //! native cross-bitness calls. A call that never returns hangs the caller.
 //!
@@ -234,7 +306,9 @@ mod options;
 
 pub use caller::{RemoteCaller, TargetKind};
 pub use error::{CallStatus, Error, PlatformError};
-pub use memdiver_call_sys::Float;
+pub use memdiver_call_sys::{
+    Float, LayoutError, MAX_STRUCT_SIZE, Scalar, StructLayout, StructValue,
+};
 pub use options::{CallAbi, CallOptions};
 
 // Re-export the `memdiver` types that appear in this crate's public signatures

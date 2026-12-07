@@ -1,5 +1,6 @@
 //! Red-zone-safe call-frame layout for the SysV AMD64 ABI.
 
+#[cfg(test)]
 use crate::MAX_ARGUMENTS;
 
 /// Size of the SysV AMD64 red zone, in bytes.
@@ -24,15 +25,26 @@ pub(crate) struct FrameLayout {
     pub(crate) end: u64,
 }
 
-/// Computes the highest safe call frame below `saved_rsp`.
+/// Computes the highest safe call frame below `saved_rsp` for
+/// `argument_count` integer arguments.
 ///
 /// Returns `None` when the arithmetic leaves the address space or when the
 /// resulting frame would overlap the red zone. The frame is placed below the
 /// red zone, with arguments 7 and later directly above the return address.
+#[cfg(test)]
 pub(crate) fn layout(saved_rsp: u64, argument_count: usize) -> Option<FrameLayout> {
     let stack_arguments = u64::try_from(argument_count.saturating_sub(MAX_ARGUMENTS)).ok()?;
-    let stack_bytes = stack_arguments.checked_mul(8)?;
+    layout_above(saved_rsp, stack_arguments.checked_mul(8)?)
+}
 
+/// Computes the highest safe call frame below `saved_rsp` with
+/// `stack_bytes` bytes above the return address: the stack arguments and
+/// anything else the call keeps in its frame.
+///
+/// Returns `None` when the arithmetic leaves the address space or when the
+/// resulting frame would overlap the red zone. `frame + 8`, the first byte
+/// above the return address, is 16-byte aligned.
+pub(crate) fn layout_above(saved_rsp: u64, stack_bytes: u64) -> Option<FrameLayout> {
     // Everything below `limit` belongs to the frame; `limit` itself is two
     // words below the red zone so the 16-byte-down rounding has room.
     let limit = saved_rsp.checked_sub(RED_ZONE)?.checked_sub(stack_bytes)?;
@@ -102,6 +114,18 @@ mod tests {
             assert!(layout.end <= rsp - RED_ZONE, "rsp {rsp:#x}");
             assert!(layout.frame < rsp);
         }
+    }
+
+    #[test]
+    fn bytes_above_the_return_address_start_16_byte_aligned() {
+        for above in [0, 8, 24, 40, 200, 1024] {
+            let layout = layout_above(0x1000_0000, above).expect("frame");
+            assert_eq!(layout.frame % 16, 8);
+            assert_eq!((layout.frame + 8) % 16, 0);
+            assert_eq!(layout.end, layout.frame + 8 + above);
+            assert!(layout.end <= 0x1000_0000 - RED_ZONE);
+        }
+        assert_eq!(layout_above(0x1000, u64::MAX), None);
     }
 
     #[test]

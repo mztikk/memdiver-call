@@ -21,7 +21,8 @@ use memdiver::{Address, Process, RegionMap};
 
 use crate::error::{CallOutcome, CallStatus, OsFailure, SysError};
 use crate::frame::{self, STACK_HEADROOM};
-use crate::types::{Classes, Signature};
+use crate::structs::{round_up, store_sysv};
+use crate::types::{Classes, Prototype, Signature, struct_bytes};
 use crate::x87::Extended;
 use crate::{Failures, MAX_ARGUMENTS, debug, inspect};
 
@@ -156,14 +157,62 @@ impl Attached {
     /// read from `XMM0`, a `float` in the low 32 bits. Up to six arguments
     /// are accepted when any is floating-point; 64-bit declarations are
     /// refused because every argument is already 64-bit.
+    ///
+    /// This is [`Attached::call_prototype`] without structs.
     pub fn call_typed(
-        mut self,
+        self,
         process: &Process,
         function: u64,
         args: &[u64],
         signature: &Signature<'_>,
     ) -> CallOutcome {
-        let outcome = run(&mut self, process, function, args, signature);
+        self.call_prototype(
+            process,
+            function,
+            args,
+            signature,
+            &Prototype::new(),
+            &mut [],
+        )
+    }
+
+    /// Runs the call with declared argument and return types, structs and a
+    /// variadic parameter list, restores the saved state, and detaches.
+    ///
+    /// Like [`Attached::call_typed`], and:
+    ///
+    /// - A struct argument's slot holds 0 and its bytes come from
+    ///   `prototype`. A struct of at most 16 bytes with naturally aligned
+    ///   fields takes one register per eightbyte (an integer register, or a
+    ///   vector register for an eightbyte of only floating-point fields) when
+    ///   all of them are free; any other struct is copied onto the stack.
+    ///   Arguments that find no register follow on the stack in order.
+    /// - A struct return is written into `result`, which must be exactly its
+    ///   size; without one `result` must be empty. A struct the convention
+    ///   returns in registers is assembled from `RAX`/`RDX` and
+    ///   `XMM0`/`XMM1`; a larger one is returned through a buffer in the call
+    ///   frame whose address goes in `RDI`. The outcome's value is then 0.
+    /// - A variadic declaration only checks the arguments: `AL` always
+    ///   holds the number of vector registers used.
+    ///
+    /// Up to six arguments are accepted when any is a struct or a struct is
+    /// returned.
+    pub fn call_prototype(
+        mut self,
+        process: &Process,
+        function: u64,
+        args: &[u64],
+        signature: &Signature<'_>,
+        prototype: &Prototype<'_>,
+        result: &mut [u8],
+    ) -> CallOutcome {
+        let request = Request {
+            function,
+            args,
+            signature,
+            prototype,
+        };
+        let outcome = run(&mut self, process, &request, result);
         self.armed = false;
         outcome
     }
@@ -421,24 +470,34 @@ fn allocation_error(reason: &'static str) -> SysError {
     }
 }
 
-/// Resolves the declared types of a native SysV AMD64 call.
-fn native_classes(args: &[u64], signature: &Signature<'_>) -> Result<Classes, SysError> {
+/// Resolves the declared types of a native SysV AMD64 call and checks the
+/// struct result buffer.
+fn native_classes(
+    args: &[u64],
+    signature: &Signature<'_>,
+    prototype: &Prototype<'_>,
+    result_len: usize,
+) -> Result<Classes, SysError> {
     if !signature.wide_arguments.is_empty() {
         return Err(SysError::Unsupported {
             operation: "remote call",
             reason: "64-bit argument declarations only apply to 32-bit targets",
         });
     }
-    let classes = Classes::resolve(args.len(), signature)?;
-    if !signature.float_arguments.is_empty() && args.len() > MAX_ARGUMENTS {
-        // Floating-point arguments free integer registers, so the seventh
-        // argument would not go on the stack where the frame puts it.
+    let classes = Classes::resolve_prototype(args.len(), signature, prototype)?;
+    if args.len() > MAX_ARGUMENTS && (!signature.float_arguments.is_empty() || classes.has_struct())
+    {
+        // Floating-point and struct arguments change which registers are
+        // used, so the seventh argument would not go on the stack where the
+        // frame puts it.
         return Err(SysError::InvalidArgument {
             index: MAX_ARGUMENTS,
-            reason: "at most six arguments are supported with floating-point arguments",
+            reason: "at most six arguments are supported with floating-point or struct declarations",
         });
     }
     classes.check_f32(args)?;
+    classes.check_struct_slots(args)?;
+    classes.check_result_buffer(args.len(), result_len)?;
     Ok(classes)
 }
 
@@ -446,12 +505,16 @@ fn native_classes(args: &[u64], signature: &Signature<'_>) -> Result<Classes, Sy
 fn run(
     attached: &mut Attached,
     process: &Process,
-    function: u64,
-    args: &[u64],
-    signature: &Signature<'_>,
+    request: &Request<'_>,
+    result: &mut [u8],
 ) -> CallOutcome {
     let tid = attached.tid;
-    let classes = match native_classes(args, signature) {
+    let classes = match native_classes(
+        request.args,
+        request.signature,
+        request.prototype,
+        result.len(),
+    ) {
         Ok(classes) => classes,
         Err(error) => {
             return CallOutcome {
@@ -490,18 +553,17 @@ fn run(
     attached.debug = Some(saved_debug);
 
     let call = Call {
-        function,
-        args,
+        function: request.function,
+        args: request.args,
         classes: &classes,
+        prototype: request.prototype,
     };
-    let result = execute(
-        tid,
-        process,
-        &call,
-        &saved_registers,
-        &saved_fp,
-        &saved_debug,
-    );
+    let saved = Saved {
+        registers: &saved_registers,
+        fp: &saved_fp,
+        debug: &saved_debug,
+    };
+    let result = execute(tid, process, &call, &saved, result);
     let deliver = deliver_on_detach(&result);
     let cleanup = restore_and_detach(
         tid,
@@ -514,11 +576,27 @@ fn run(
     CallOutcome { result, cleanup }
 }
 
+/// One native call request as the caller made it.
+struct Request<'a> {
+    function: u64,
+    args: &'a [u64],
+    signature: &'a Signature<'a>,
+    prototype: &'a Prototype<'a>,
+}
+
 /// One native call request with its resolved types.
 struct Call<'a> {
     function: u64,
     args: &'a [u64],
     classes: &'a Classes,
+    prototype: &'a Prototype<'a>,
+}
+
+/// The thread state saved before the call.
+struct Saved<'a> {
+    registers: &'a libc::user_regs_struct,
+    fp: &'a FpState,
+    debug: &'a DebugState,
 }
 
 /// Performs the redirection, resume, breakpoint wait, and result read.
@@ -526,15 +604,18 @@ fn execute(
     tid: libc::pid_t,
     process: &Process,
     call: &Call<'_>,
-    saved: &libc::user_regs_struct,
-    saved_fp: &FpState,
-    saved_debug: &DebugState,
+    saved: &Saved<'_>,
+    result: &mut [u8],
 ) -> Result<u64, SysError> {
     let Call {
         function,
         args,
         classes,
+        prototype,
     } = *call;
+    let saved_debug = saved.debug;
+    let saved_fp = saved.fp;
+    let saved = saved.registers;
     // One region snapshot serves every address check in this call.
     let regions = process
         .region_map()
@@ -549,26 +630,45 @@ fn execute(
         saved.rip,
         "the interrupted instruction pointer is not in an executable region",
     )?;
-    let layout = frame::layout(saved.rsp, args.len()).ok_or(SysError::InvalidAddress {
+
+    // The stack part: the arguments that found no register, then the
+    // seventh and later integer arguments, then the buffer of a struct
+    // returned in memory, each part starting on a 16-byte boundary.
+    let structs = struct_bytes(prototype.struct_arguments());
+    let mut split = classes.sysv(args, &structs);
+    let mut stack: Vec<u64> = split.stack().to_vec();
+    stack.extend_from_slice(args.get(MAX_ARGUMENTS..).unwrap_or(&[]));
+    let stack_bytes = round_up(stack.len() * 8, 16);
+    let memory_return = classes.struct_result().filter(|shape| shape.sysv.is_none());
+    let buffer_bytes = memory_return.map_or(0, |shape| round_up(shape.size, 16));
+    let above =
+        u64::try_from(stack_bytes + buffer_bytes).map_err(|_| SysError::InvalidArgument {
+            index: MAX_ARGUMENTS,
+            reason: "the call frame is too large",
+        })?;
+    let layout = frame::layout_above(saved.rsp, above).ok_or(SysError::InvalidAddress {
         address: saved.rsp,
         reason: "the stack pointer is too low for a call frame",
     })?;
     ensure_frame(&regions, layout.frame, layout.end, saved.rsp)?;
+    let buffer = layout.frame + 8 + stack_bytes as u64;
+    split.set_hidden(buffer);
 
     let slot = debug::free_slot(saved_debug.dr7).ok_or(SysError::Unsupported {
         operation: "remote call",
         reason: "the target uses all four hardware debug registers",
     })?;
 
-    // Return address followed by arguments 7 and later, written in one
-    // transfer so the frame is never observed half-built by another thread
-    // that shares the stack.
+    // Return address, the stack arguments and a zeroed return buffer,
+    // written in one transfer so the frame is never observed half-built by
+    // another thread that shares the stack.
     let mut frame_bytes =
         Vec::with_capacity(usize::try_from(layout.end - layout.frame).unwrap_or(8));
     frame_bytes.extend_from_slice(&saved.rip.to_le_bytes());
-    for argument in args.get(MAX_ARGUMENTS..).unwrap_or(&[]) {
-        frame_bytes.extend_from_slice(&argument.to_le_bytes());
+    for word in &stack {
+        frame_bytes.extend_from_slice(&word.to_le_bytes());
     }
+    frame_bytes.resize(8 + stack_bytes + buffer_bytes, 0);
     process
         .write(Address::new(layout.frame), &frame_bytes)
         .map_err(inspect("Process::write"))?;
@@ -597,7 +697,6 @@ fn execute(
     // The ABI requires the direction flag to be clear at function entry, and
     // the trap flag must not single-step the callee.
     registers.eflags &= !(EFLAGS_DF | EFLAGS_TF);
-    let split = classes.sysv(args);
     let [rdi, rsi, rdx, rcx, r8, r9] = split.integers;
     registers.rdi = rdi;
     registers.rsi = rsi;
@@ -622,6 +721,26 @@ fn execute(
     // the frame; that is how it is told apart from the callee executing the
     // interrupted instruction itself.
     wait_for_breakpoint(tid, saved.rip, slot, layout.frame)?;
+    if let Some(shape) = classes.struct_result() {
+        match shape.sysv {
+            Some(eightbytes) => {
+                let returned = get_registers(tid)?;
+                let fp = get_fp_state(tid)?;
+                store_sysv(
+                    result,
+                    eightbytes,
+                    [returned.rax, returned.rdx],
+                    [fp.xmm_low(0), fp.xmm_low(1)],
+                );
+            }
+            None => {
+                process
+                    .read(Address::new(buffer), result)
+                    .map_err(inspect("Process::read"))?;
+            }
+        }
+        return Ok(0);
+    }
     match classes.result() {
         None => Ok(get_registers(tid)?.rax),
         Some(_) => Ok(classes.mask_result(get_fp_state(tid)?.xmm_low(0))),
@@ -1423,8 +1542,9 @@ mod tests {
             wide_arguments: &[0],
             ..Signature::default()
         };
+        let none = Prototype::new();
         assert!(matches!(
-            native_classes(&[1], &wide),
+            native_classes(&[1], &wide, &none, 0),
             Err(SysError::Unsupported { .. })
         ));
         let float = Signature {
@@ -1432,21 +1552,22 @@ mod tests {
             ..Signature::default()
         };
         assert!(matches!(
-            native_classes(&[0; MAX_ARGUMENTS + 1], &float),
+            native_classes(&[0; MAX_ARGUMENTS + 1], &float, &none, 0),
             Err(SysError::InvalidArgument {
                 index: MAX_ARGUMENTS,
                 ..
             })
         ));
         assert!(matches!(
-            native_classes(&[1 << 32], &float),
+            native_classes(&[1 << 32], &float, &none, 0),
             Err(SysError::InvalidArgument { index: 0, .. })
         ));
-        let classes = native_classes(&[u64::from(1.0f32.to_bits()), 7], &float).expect("valid");
-        assert_eq!(classes.sysv(&[1, 7]).vectors, 1);
+        let classes =
+            native_classes(&[u64::from(1.0f32.to_bits()), 7], &float, &none, 0).expect("valid");
+        assert_eq!(classes.sysv(&[1, 7], &crate::types::NO_STRUCTS).vectors, 1);
         // Without floating-point declarations the seventh argument stays a
         // stack argument, as in 0.5.0.
-        assert!(native_classes(&[0; MAX_ARGUMENTS + 1], &Signature::default()).is_ok());
+        assert!(native_classes(&[0; MAX_ARGUMENTS + 1], &Signature::default(), &none, 0).is_ok());
     }
 
     #[test]

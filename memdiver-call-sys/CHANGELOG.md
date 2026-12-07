@@ -4,6 +4,39 @@ All notable changes to `memdiver-call-sys` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-07
+
+### Added
+
+- `StructLayout`, `StructValue`, `Scalar`, `LayoutError` and
+  `MAX_STRUCT_SIZE`: struct types of up to 128 bytes described by size,
+  alignment and scalar fields, with the SysV AMD64 eightbyte classification.
+- `Prototype`: struct arguments with their values, a struct return and a
+  variadic parameter count, taken by the new entry points `call_prototype`
+  (Windows), `Attached::call_prototype` (native Linux) and `wine::Attached::
+  call_prototype`, which write a struct return into a caller buffer. The 0.5.1
+  entry points (`call_typed`, `Attached::call_typed`, `wine::Attached::call`)
+  delegate to them with an empty prototype; `Signature` and `wine::CallSpec`
+  are unchanged, so `memdiver-call` 0.5.1 builds against this release.
+- `check_prototype` and `Convention`: check a request against `x86`,
+  Microsoft x64 or SysV AMD64 placement without touching a process.
+- `local::LocalFunction::with_struct_arguments`, `with_struct_return`,
+  `with_variadic` and `call_struct`. The thunks lay struct copies and return
+  buffers out in fixed-size frames on the calling thread's stack.
+- The Windows stubs take a seventh position (the hidden return pointer) on
+  `x86_64` and stack images beyond 127 bytes (32-bit displacements) on `x86`;
+  struct copies and the return buffer share the call's data page.
+- The ptrace backends place the return buffer, and on a 64-bit Wine target
+  the struct copies, in the synthetic frame, 16-byte aligned above the
+  return address and the stack arguments.
+
+### Changed
+
+- The SysV backends (native Linux and the local thunk) load `XMM0`-`XMM7`
+  and push any number of stack eightbytes, as struct arguments need.
+- The local `x86` and SysV thunk frames are reordered so their stack images
+  come last.
+
 ## [0.5.1] - 2026-12-07
 
 ### Added

@@ -25,6 +25,9 @@ use std::sync::{Arc, Mutex, Once, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "common/structs.rs"]
+mod structs;
+
 use memdiver::Address;
 use memdiver_call::{CallAbi, CallOptions, CallStatus, Error, Float, RemoteCaller};
 
@@ -146,6 +149,8 @@ struct WineFixture {
     x87_point: u64,
     x87_user: u64,
     x87_broken: u64,
+    stdcall_struct: u64,
+    structs: structs::StructAddresses,
 }
 
 impl WineFixture {
@@ -246,6 +251,8 @@ impl WineFixture {
             x87_point: number(&fields, "x87point"),
             x87_user: number(&fields, "x87user"),
             x87_broken: number(&fields, "x87broken"),
+            stdcall_struct: number(&fields, "sstd"),
+            structs: structs::StructAddresses::parse(|key| number(&fields, key)),
         }
     }
 
@@ -364,6 +371,61 @@ fn calls_with_a_safe_point() {
             .expect("mix"),
         91
     );
+}
+
+#[test]
+fn structs_by_value_and_variadic_functions() {
+    use structs::{big_bytes, big_layout, triple_bytes, triple_layout, value};
+
+    let fixture = WineFixture::spawn();
+    let caller = fixture.open();
+    let options = fixture.options();
+    structs::check_struct_arguments(&caller, &fixture.structs, &options);
+    structs::check_struct_returns(&caller, &fixture.structs, &options);
+    structs::check_variadic(&caller, &fixture.structs, &options);
+    structs::check_struct_validation(&caller, &fixture.structs, &options);
+
+    // stdcall: the callee pops the struct argument and the hidden pointer.
+    let big = caller
+        .call_struct(
+            Address::new(fixture.stdcall_struct),
+            &[0, 10],
+            &options
+                .clone()
+                .with_abi(CallAbi::Stdcall)
+                .with_struct_arguments(&[(0, value(triple_layout(), &triple_bytes(2, 3, 4)))])
+                .with_struct_return(big_layout()),
+        )
+        .expect("stdcall struct");
+    assert_eq!(big, big_bytes([2, 3, 4, 10, 20]));
+
+    // What MSVC and MinGW place differently is refused before the call.
+    let fastcall = caller.call(
+        Address::new(fixture.fastcall),
+        &[0, 1],
+        &options
+            .clone()
+            .with_abi(CallAbi::Fastcall)
+            .with_struct_arguments(&[(0, value(triple_layout(), &triple_bytes(1, 2, 3)))]),
+    );
+    assert!(
+        matches!(fastcall, Err(Error::Unsupported { .. })),
+        "{fastcall:?}"
+    );
+    let variadic = caller.call(
+        Address::new(fixture.stdcall),
+        &[1, 2],
+        &options.clone().with_abi(CallAbi::Stdcall).with_variadic(1),
+    );
+    assert!(
+        matches!(variadic, Err(Error::Unsupported { .. })),
+        "{variadic:?}"
+    );
+    // The target keeps running: a plain call still works afterwards.
+    let sum = caller
+        .call(Address::new(fixture.add), &[2, 3], &options)
+        .expect("add after the struct calls");
+    assert_eq!(sum as u32, 5);
 }
 
 #[test]

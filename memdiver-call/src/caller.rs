@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Mutex;
 
 use memdiver::{Address, PointerWidth, Process, RegionMap};
-use memdiver_call_sys::{CallOutcome, Float, MAX_ARGUMENTS, SysError};
+use memdiver_call_sys::{CallOutcome, Convention, Float, MAX_ARGUMENTS, SysError};
 
 use crate::error::{Error, PlatformError, status_from_sys};
 use crate::options::CallOptions;
@@ -237,6 +237,10 @@ impl RemoteCaller {
     /// On every target, [`CallOptions::with_float_arguments`] marks `float`
     /// and `double` arguments, and [`CallOptions::with_float_return`] makes
     /// the result the bits of a floating-point return value.
+    /// [`CallOptions::with_struct_arguments`] passes structs by value, and
+    /// [`CallOptions::with_variadic`] calls a variadic function such as
+    /// `printf`. A function that returns a struct is called with
+    /// [`RemoteCaller::call_struct`].
     ///
     /// On a Wine 32-bit target, [`CallOptions::with_safe_point`] waits for the
     /// target's main thread to reach a chosen 32-bit instruction before
@@ -246,8 +250,10 @@ impl RemoteCaller {
     /// # Errors
     ///
     /// Returns [`Error::Unsupported`] for an unsupported ABI, thread, or host
-    /// architecture, [`Error::InvalidArgument`] for more than six arguments or
-    /// a value that does not fit the target, [`Error::InvalidAddress`] when the
+    /// architecture, for a declaration the target's convention cannot place,
+    /// and when a struct return is declared, [`Error::InvalidArgument`] for
+    /// more than six arguments, a value that does not fit the target, or an
+    /// unusable declaration, [`Error::InvalidAddress`] when the
     /// function is not in an executable live region, [`Error::TargetExited`]
     /// when the target is gone, [`Error::SafePointTimeout`] when a Wine target
     /// never reaches the safe point, [`Error::CallFailed`] when the call did
@@ -264,13 +270,64 @@ impl RemoteCaller {
         args: &[u64],
         options: &CallOptions,
     ) -> Result<u64, Error> {
+        if options.struct_return().is_some() {
+            return Err(Error::Unsupported {
+                operation: "call",
+                reason: "a function declared to return a struct is called with call_struct",
+            });
+        }
+        self.call_into(function, args, options, &mut [])
+    }
+
+    /// Calls `function`, declared with [`CallOptions::with_struct_return`],
+    /// and returns the bytes of the struct it returns.
+    ///
+    /// The result is exactly [`memdiver_call_sys::StructLayout::size`] bytes
+    /// long, in the target's layout: read the fields at their offsets, or
+    /// copy the bytes into a `#[repr(C)]` type with the same layout. The
+    /// struct comes back in registers or through a buffer the backend
+    /// places in the target for the call, as the convention returns it; see
+    /// [`CallOptions::with_struct_return`].
+    ///
+    /// Everything else is as for [`RemoteCaller::call`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unsupported`] when no struct return is declared, and
+    /// the errors of [`RemoteCaller::call`].
+    pub fn call_struct(
+        &self,
+        function: Address,
+        args: &[u64],
+        options: &CallOptions,
+    ) -> Result<Vec<u8>, Error> {
+        let Some(layout) = options.struct_return() else {
+            return Err(Error::Unsupported {
+                operation: "call_struct",
+                reason: "call_struct needs a declared struct return",
+            });
+        };
+        let mut result = vec![0; layout.size()];
+        self.call_into(function, args, options, &mut result)?;
+        Ok(result)
+    }
+
+    /// Serializes, validates and runs one call; a struct return is written
+    /// into `result`, which is its size or empty without one.
+    fn call_into(
+        &self,
+        function: Address,
+        args: &[u64],
+        options: &CallOptions,
+        result: &mut [u8],
+    ) -> Result<u64, Error> {
         let _serialized = self.serialization.lock().map_err(|_| Error::Poisoned)?;
         let pid = self.process.pid();
         if !self.process.is_alive() {
             return Err(Error::TargetExited { pid });
         }
         self.validate(function, args, options)?;
-        call_pinned(self, function, args, options)
+        call_pinned(self, function, args, options, result)
     }
 
     /// Resolves a named module export with `memdiver` and calls it.
@@ -380,6 +437,13 @@ impl RemoteCaller {
             }
             argument_kinds(args, options)?;
         }
+        check_declarations(
+            NATIVE_CONVENTION,
+            function,
+            args,
+            options,
+            self.process.pid(),
+        )?;
         self.require_executable(regions, function)
     }
 
@@ -405,6 +469,7 @@ impl RemoteCaller {
         }
         let kinds = argument_kinds(args, options)?;
         check_x86_arguments(&kinds, args, options.abi())?;
+        check_declarations(Convention::X86, function, args, options, self.process.pid())?;
         if let Some(tid) = options.thread()
             && tid != self.process.pid()
         {
@@ -470,6 +535,13 @@ impl RemoteCaller {
             });
         }
         argument_kinds(args, options)?;
+        check_declarations(
+            Convention::MicrosoftX64,
+            function,
+            args,
+            options,
+            self.process.pid(),
+        )?;
         if let Some(tid) = options.thread()
             && tid != self.process.pid()
         {
@@ -699,6 +771,7 @@ fn call_pinned(
     function: Address,
     args: &[u64],
     options: &CallOptions,
+    result: &mut [u8],
 ) -> Result<u64, Error> {
     if caller.kind.is_wine() {
         return Err(Error::Unsupported {
@@ -707,13 +780,15 @@ fn call_pinned(
         });
     }
     let pid = caller.process.pid();
-    let outcome = memdiver_call_sys::call_typed(
+    let outcome = memdiver_call_sys::call_prototype(
         &caller.execution,
         &caller.process,
         function.get(),
         args,
         options.abi().into(),
         &options.signature(),
+        &options.prototype(),
+        result,
     );
     finish(function, pid, outcome)
 }
@@ -725,10 +800,11 @@ fn call_pinned(
     function: Address,
     args: &[u64],
     options: &CallOptions,
+    result: &mut [u8],
 ) -> Result<u64, Error> {
     match caller.wine {
-        Some(target) => wine_call(caller, target, function, args, options),
-        None => native_call(caller, function, args, options),
+        Some(target) => wine_call(caller, target, function, args, options, result),
+        None => native_call(caller, function, args, options, result),
     }
 }
 
@@ -739,6 +815,7 @@ fn native_call(
     function: Address,
     args: &[u64],
     options: &CallOptions,
+    result: &mut [u8],
 ) -> Result<u64, Error> {
     let pid = caller.process.pid();
     let tid = options.thread().unwrap_or(pid);
@@ -748,7 +825,14 @@ fn native_call(
     if !caller.process.is_alive() {
         return Err(detach_after(attached, Error::TargetExited { pid }, pid));
     }
-    let outcome = attached.call_typed(&caller.process, function.get(), args, &options.signature());
+    let outcome = attached.call_prototype(
+        &caller.process,
+        function.get(),
+        args,
+        &options.signature(),
+        &options.prototype(),
+        result,
+    );
     finish(function, pid, outcome)
 }
 
@@ -760,6 +844,7 @@ fn wine_call(
     function: Address,
     args: &[u64],
     options: &CallOptions,
+    result: &mut [u8],
 ) -> Result<u64, Error> {
     let pid = caller.process.pid();
     let tid = options.thread().unwrap_or(pid);
@@ -776,7 +861,13 @@ fn wine_call(
         safe_point: options.safe_point().map(Address::get),
         timeout: options.safe_point_timeout(),
     };
-    let outcome = attached.call(&caller.process, target.bitness(), &spec);
+    let outcome = attached.call_prototype(
+        &caller.process,
+        target.bitness(),
+        &spec,
+        &options.prototype(),
+        result,
+    );
     finish(function, pid, outcome)
 }
 
@@ -875,6 +966,36 @@ fn argument_kinds(args: &[u64], options: &CallOptions) -> Result<Vec<Kind>, Erro
         }
     }
     Ok(kinds)
+}
+
+/// The convention of a native target: the host's own.
+#[cfg(target_arch = "x86")]
+const NATIVE_CONVENTION: Convention = Convention::X86;
+/// The convention of a native target: the host's own.
+#[cfg(all(windows, target_arch = "x86_64"))]
+const NATIVE_CONVENTION: Convention = Convention::MicrosoftX64;
+/// The convention of a native target: the host's own.
+#[cfg(target_os = "linux")]
+const NATIVE_CONVENTION: Convention = Convention::SysV;
+
+/// Refuses the struct and variadic declarations, and what else the
+/// mechanism refuses, that `convention` cannot place, before the target is
+/// touched.
+fn check_declarations(
+    convention: Convention,
+    function: Address,
+    args: &[u64],
+    options: &CallOptions,
+    pid: u32,
+) -> Result<(), Error> {
+    memdiver_call_sys::check_prototype(
+        convention,
+        args,
+        options.abi().into(),
+        &options.signature(),
+        &options.prototype(),
+    )
+    .map_err(|error| map_call_error(error, function, pid))
 }
 
 /// Refuses what a 32-bit `x86` convention cannot pass: an integer argument

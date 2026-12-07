@@ -24,8 +24,8 @@ categories = ["os", "api-bindings", "development-tools::debugging"]
 libc = "0.2"
 memdiver = "0.5"
 memdiver-image = "0.5"
-memdiver-call = { version = "0.5.1", path = "memdiver-call" }
-memdiver-call-sys = { version = "0.5.1", path = "memdiver-call-sys" }
+memdiver-call = { version = "0.5.2", path = "memdiver-call" }
+memdiver-call-sys = { version = "0.5.2", path = "memdiver-call-sys" }
 windows-sys = { version = "0.59", default-features = false }
 
 [workspace.lints.rust]

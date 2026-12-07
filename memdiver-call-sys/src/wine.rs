@@ -50,7 +50,9 @@ use crate::error::{CallOutcome, CallStatus, SysError};
 use crate::frame_win64;
 use crate::frame_x86;
 use crate::linux::{self, DebugState, FpState};
-use crate::types::{Classes, Float, Signature};
+use crate::structs::{round_up, store_low};
+use crate::types::{Classes, Float, Prototype, Signature, struct_bytes};
+use crate::win64_args::Win64;
 use crate::x86_args::{self, X86Abi, X86Layout};
 use crate::x87;
 use crate::{Abi, Failures, MAX_ARGUMENTS};
@@ -157,15 +159,40 @@ impl Attached {
     ///
     /// The request's `timeout` bounds the safe-point wait, not the call
     /// itself.
-    pub fn call(
+    ///
+    /// This is [`Attached::call_prototype`] without structs.
+    pub fn call(self, process: &Process, bitness: WineBitness, spec: &CallSpec<'_>) -> CallOutcome {
+        self.call_prototype(process, bitness, spec, &Prototype::new(), &mut [])
+    }
+
+    /// Runs one call like [`Attached::call`], with struct arguments, a
+    /// struct return and a variadic parameter list declared in `prototype`.
+    ///
+    /// A struct argument's slot holds 0 and its bytes come from `prototype`.
+    /// A 32-bit target copies it onto the stack; a 64-bit one passes a struct
+    /// of 1, 2, 4 or 8 bytes as an integer and any other as the address of a
+    /// copy in the call frame. A struct return is written into `result`,
+    /// which must be exactly its size (and empty without one); a struct of
+    /// 1, 2, 4 or 8 bytes comes back in `EDX:EAX` or `RAX`, any other through
+    /// a buffer in the call frame whose address is the hidden first argument.
+    /// The outcome's value is then 0.
+    ///
+    /// A 32-bit target refuses what MSVC and MinGW place differently: a
+    /// struct argument to a `fastcall` function, a struct returned by a
+    /// `thiscall` or `fastcall` function, and a returned struct that holds a
+    /// single `float` or `double`. It also refuses a variadic function that
+    /// is not `cdecl`.
+    pub fn call_prototype(
         mut self,
         process: &Process,
         bitness: WineBitness,
         spec: &CallSpec<'_>,
+        prototype: &Prototype<'_>,
+        result: &mut [u8],
     ) -> CallOutcome {
         let outcome = match bitness {
-            WineBitness::Bits32 => run::<I386>(&mut self, process, spec),
-            WineBitness::Bits64 => run::<Amd64>(&mut self, process, spec),
+            WineBitness::Bits32 => run::<I386>(&mut self, process, spec, prototype, result),
+            WineBitness::Bits64 => run::<Amd64>(&mut self, process, spec, prototype, result),
         };
         self.armed = false;
         outcome
@@ -400,6 +427,31 @@ struct Frame {
     frame: u64,
     /// First byte after the frame.
     end: u64,
+    /// The 16-byte-aligned area above the stack arguments that holds the
+    /// struct copies and the struct return buffer, when the call has any.
+    area: u64,
+}
+
+/// Where a declared struct return comes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StructReturn {
+    /// In the integer return register(s): `EDX:EAX` or `RAX`.
+    Registers,
+    /// In the buffer at this address, which the hidden pointer named.
+    Memory(u64),
+}
+
+/// The bytes above the return address: `arguments` bytes of stack
+/// arguments (and shadow space), then, when there are `extra` bytes of
+/// struct copies and return buffer, padding to 16 and those bytes. Returns
+/// the total and the offset of the extra area.
+fn above(arguments: usize, extra: usize) -> (usize, usize) {
+    if extra == 0 {
+        (arguments, arguments)
+    } else {
+        let area = round_up(arguments, 16);
+        (area + extra, area)
+    }
 }
 
 /// What differs between a 32- and a 64-bit Wine target.
@@ -416,8 +468,13 @@ trait Convention {
     /// The placed arguments.
     type Arguments;
 
-    /// Validates the request and places its arguments.
-    fn arguments(spec: &CallSpec<'_>) -> Result<Self::Arguments, SysError>;
+    /// Validates the request and places its arguments; `result_len` is the
+    /// length of the struct result buffer.
+    fn arguments(
+        spec: &CallSpec<'_>,
+        prototype: &Prototype<'_>,
+        result_len: usize,
+    ) -> Result<Self::Arguments, SysError>;
 
     /// Refuses a safe point outside PE code before anything is armed.
     fn check_safe_point(
@@ -436,8 +493,16 @@ trait Convention {
     /// Computes the call frame below `saved_sp`.
     fn frame(saved_sp: u64, arguments: &Self::Arguments) -> Option<Frame>;
 
-    /// Bytes written at the frame: return address, then the stack part.
+    /// Points the hidden return pointer and the struct copies into `frame`.
+    fn bind(arguments: &mut Self::Arguments, frame: &Frame);
+
+    /// Bytes written at the frame, as many as [`Convention::frame`] reserves:
+    /// return address, the stack part, then any struct copies and a zeroed
+    /// return buffer.
     fn payload(return_address: u64, arguments: &Self::Arguments) -> Vec<u8>;
+
+    /// Returns where a declared struct return comes back.
+    fn struct_result(arguments: &Self::Arguments, frame: &Frame) -> Option<StructReturn>;
 
     /// Loads the register arguments.
     fn load(registers: &mut libc::user_regs_struct, arguments: &Self::Arguments);
@@ -464,6 +529,20 @@ enum I386 {}
 struct I386Arguments {
     layout: X86Layout,
     result: Option<Float>,
+    /// The size of a declared struct return.
+    struct_size: Option<usize>,
+}
+
+impl I386Arguments {
+    /// The total bytes above the return address and the offset of the
+    /// return buffer among them.
+    fn above(&self) -> (usize, usize) {
+        let buffer = match self.struct_size {
+            Some(size) if self.layout.hidden => round_up(size, 16),
+            _ => 0,
+        };
+        above(4 * self.layout.stack().len(), buffer)
+    }
 }
 
 impl Convention for I386 {
@@ -475,9 +554,16 @@ impl Convention for I386 {
 
     type Arguments = I386Arguments;
 
-    fn arguments(spec: &CallSpec<'_>) -> Result<I386Arguments, SysError> {
-        let classes = Classes::resolve(spec.args.len(), &spec.signature)?;
-        let layout = x86_args::build_classes(X86Abi::from(spec.abi), spec.args, &classes)?;
+    fn arguments(
+        spec: &CallSpec<'_>,
+        prototype: &Prototype<'_>,
+        result_len: usize,
+    ) -> Result<I386Arguments, SysError> {
+        let classes = Classes::resolve_prototype(spec.args.len(), &spec.signature, prototype)?;
+        classes.check_struct_slots(spec.args)?;
+        classes.check_result_buffer(spec.args.len(), result_len)?;
+        let structs = struct_bytes(prototype.struct_arguments());
+        let layout = x86_args::build(X86Abi::from(spec.abi), spec.args, &classes, &structs)?;
         if spec.function > u64::from(u32::MAX) {
             return Err(SysError::InvalidAddress {
                 address: spec.function,
@@ -494,7 +580,8 @@ impl Convention for I386 {
         }
         Ok(I386Arguments {
             layout,
-            result: spec.signature.float_return,
+            result: classes.result(),
+            struct_size: classes.struct_result().map(|shape| shape.size),
         })
     }
 
@@ -508,21 +595,39 @@ impl Convention for I386 {
     }
 
     fn frame(saved_sp: u64, arguments: &I386Arguments) -> Option<Frame> {
-        let layout = frame_x86::layout(saved_sp, arguments.layout.stack().len())?;
+        let (total, area) = arguments.above();
+        let layout = frame_x86::layout_above(saved_sp, u64::try_from(total).ok()?)?;
         Some(Frame {
             frame: layout.frame,
             end: layout.end,
+            area: layout.frame.checked_add(4)?.checked_add(area as u64)?,
         })
+    }
+
+    fn bind(arguments: &mut I386Arguments, frame: &Frame) {
+        // A 32-bit frame lies below 4 GiB: its stack pointer is 32-bit.
+        arguments.layout.set_hidden(frame.area as u32);
     }
 
     fn payload(return_address: u64, arguments: &I386Arguments) -> Vec<u8> {
         let stack = arguments.layout.stack();
-        let mut payload = Vec::with_capacity(4 + 4 * stack.len());
+        let (total, _) = arguments.above();
+        let mut payload = Vec::with_capacity(4 + total);
         payload.extend_from_slice(&(return_address as u32).to_le_bytes());
         for argument in stack {
             payload.extend_from_slice(&argument.to_le_bytes());
         }
+        payload.resize(4 + total, 0);
         payload
+    }
+
+    fn struct_result(arguments: &I386Arguments, frame: &Frame) -> Option<StructReturn> {
+        arguments.struct_size?;
+        Some(if arguments.layout.hidden {
+            StructReturn::Memory(frame.area)
+        } else {
+            StructReturn::Registers
+        })
     }
 
     fn load(registers: &mut libc::user_regs_struct, arguments: &I386Arguments) {
@@ -564,13 +669,38 @@ impl Convention for I386 {
 enum Amd64 {}
 
 /// Arguments for a Microsoft x64 call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Amd64Arguments {
-    values: [u64; MAX_ARGUMENTS],
-    count: usize,
-    /// Any argument is floating-point: `XMM0`-`XMM3` are loaded too.
-    vectors: bool,
+    placed: Win64,
+    /// The struct copies, as they are written to the copy area.
+    copies: Vec<u8>,
     result: Option<Float>,
+    /// The size of a declared struct return.
+    struct_size: Option<usize>,
+}
+
+impl Amd64Arguments {
+    /// The bytes of the return buffer in the frame.
+    fn buffer_len(&self) -> usize {
+        match self.struct_size {
+            Some(size) if self.placed.hidden => round_up(size, 16),
+            _ => 0,
+        }
+    }
+
+    /// The total bytes above the return address and the offset of the
+    /// struct area (copies, then the return buffer) among them.
+    fn above(&self) -> (usize, usize) {
+        let stack = self
+            .placed
+            .positions()
+            .len()
+            .saturating_sub(frame_win64::REGISTER_ARGUMENTS);
+        above(
+            frame_win64::SHADOW_SPACE as usize + 8 * stack,
+            self.copies.len() + self.buffer_len(),
+        )
+    }
 }
 
 impl Convention for Amd64 {
@@ -581,7 +711,11 @@ impl Convention for Amd64 {
 
     type Arguments = Amd64Arguments;
 
-    fn arguments(spec: &CallSpec<'_>) -> Result<Amd64Arguments, SysError> {
+    fn arguments(
+        spec: &CallSpec<'_>,
+        prototype: &Prototype<'_>,
+        result_len: usize,
+    ) -> Result<Amd64Arguments, SysError> {
         if spec.args.len() > MAX_ARGUMENTS {
             return Err(SysError::InvalidArgument {
                 index: MAX_ARGUMENTS,
@@ -600,17 +734,19 @@ impl Convention for Amd64 {
                 reason: "64-bit argument declarations only apply to 32-bit targets",
             });
         }
-        let classes = Classes::resolve(spec.args.len(), &spec.signature)?;
+        let classes = Classes::resolve_prototype(spec.args.len(), &spec.signature, prototype)?;
         classes.check_f32(spec.args)?;
-        let mut values = [0u64; MAX_ARGUMENTS];
-        for (slot, value) in values.iter_mut().zip(spec.args) {
-            *slot = *value;
-        }
+        classes.check_struct_slots(spec.args)?;
+        classes.check_result_buffer(spec.args.len(), result_len)?;
+        let structs = struct_bytes(prototype.struct_arguments());
+        let placed = Win64::place(spec.args, &classes, &structs);
+        let mut copies = vec![0u8; placed.copy_len()];
+        placed.write_copies(&structs, &mut copies);
         Ok(Amd64Arguments {
-            values,
-            count: spec.args.len(),
-            vectors: classes.has_float(spec.args.len()),
+            placed,
+            copies,
             result: classes.result(),
+            struct_size: classes.struct_result().map(|shape| shape.size),
         })
     }
 
@@ -638,30 +774,58 @@ impl Convention for Amd64 {
     }
 
     fn frame(saved_sp: u64, arguments: &Amd64Arguments) -> Option<Frame> {
-        let layout = frame_win64::layout(saved_sp, arguments.count)?;
+        let (total, area) = arguments.above();
+        let layout = frame_win64::layout_above(saved_sp, u64::try_from(total).ok()?)?;
         Some(Frame {
             frame: layout.frame,
             end: layout.end,
+            area: layout.frame.checked_add(8)?.checked_add(area as u64)?,
         })
+    }
+
+    fn bind(arguments: &mut Amd64Arguments, frame: &Frame) {
+        let copies = frame.area;
+        let buffer = copies.wrapping_add(arguments.copies.len() as u64);
+        arguments.placed.bind(copies, buffer);
     }
 
     fn payload(return_address: u64, arguments: &Amd64Arguments) -> Vec<u8> {
         let stack = arguments
-            .values
-            .get(frame_win64::REGISTER_ARGUMENTS..arguments.count)
+            .placed
+            .positions()
+            .get(frame_win64::REGISTER_ARGUMENTS..)
             .unwrap_or(&[]);
-        let mut payload = Vec::with_capacity(8 + 32 + 8 * stack.len());
+        let (total, area) = arguments.above();
+        let mut payload = Vec::with_capacity(8 + total);
         payload.extend_from_slice(&return_address.to_le_bytes());
         // The shadow space belongs to the callee; it starts zeroed.
         payload.extend_from_slice(&[0u8; frame_win64::SHADOW_SPACE as usize]);
         for argument in stack {
             payload.extend_from_slice(&argument.to_le_bytes());
         }
+        if !arguments.copies.is_empty() {
+            payload.resize(8 + area, 0);
+            payload.extend_from_slice(&arguments.copies);
+        }
+        payload.resize(8 + total, 0);
         payload
     }
 
+    fn struct_result(arguments: &Amd64Arguments, frame: &Frame) -> Option<StructReturn> {
+        arguments.struct_size?;
+        Some(if arguments.placed.hidden {
+            StructReturn::Memory(frame.area.wrapping_add(arguments.copies.len() as u64))
+        } else {
+            StructReturn::Registers
+        })
+    }
+
     fn load(registers: &mut libc::user_regs_struct, arguments: &Amd64Arguments) {
-        let [first, second, third, fourth, ..] = arguments.values;
+        let mut positions = [0u64; frame_win64::REGISTER_ARGUMENTS];
+        for (slot, value) in positions.iter_mut().zip(arguments.placed.positions()) {
+            *slot = *value;
+        }
+        let [first, second, third, fourth] = positions;
         registers.rax = 0;
         registers.rcx = first;
         registers.rdx = second;
@@ -674,12 +838,13 @@ impl Convention for Amd64 {
         // is floating-point and from the general register otherwise, so the
         // first four values go to both; the stack slots hold the bits as
         // they are.
-        if !arguments.vectors {
+        if !arguments.placed.vectors {
             return Ok(None);
         }
         let mut state = saved.duplicate()?;
         for (index, value) in arguments
-            .values
+            .placed
+            .positions()
             .iter()
             .take(frame_win64::REGISTER_ARGUMENTS)
             .enumerate()
@@ -719,6 +884,8 @@ fn run<C: Convention>(
     attached: &mut Attached,
     process: &Process,
     spec: &CallSpec<'_>,
+    prototype: &Prototype<'_>,
+    result: &mut [u8],
 ) -> CallOutcome {
     let tid = attached.tid;
     let CallSpec {
@@ -737,7 +904,7 @@ fn run<C: Convention>(
             },
         );
     }
-    let arguments = match C::arguments(spec) {
+    let mut arguments = match C::arguments(spec, prototype, result.len()) {
         Ok(arguments) => arguments,
         Err(error) => return fail_detached(tid, error),
     };
@@ -930,8 +1097,9 @@ fn run<C: Convention>(
         return fail_state(tid, &base, &fp, &debug, error);
     }
 
-    // The return address followed by the convention's stack part, in one
-    // transfer.
+    // The return address followed by the convention's stack part and any
+    // struct copies and return buffer, in one transfer.
+    C::bind(&mut arguments, &frame);
     let payload = C::payload(base.rip, &arguments);
     if let Err(source) = process.write(Address::new(frame.frame), &payload) {
         return fail_state(
@@ -992,9 +1160,30 @@ fn run<C: Convention>(
         );
     }
 
-    let result = match C::float_result(&arguments) {
-        None => C::result(&hit),
-        Some(float) => {
+    let value = match (
+        C::struct_result(&arguments, &frame),
+        C::float_result(&arguments),
+    ) {
+        (Some(StructReturn::Registers), _) => {
+            store_low(result, C::result(&hit));
+            0
+        }
+        (Some(StructReturn::Memory(buffer)), _) => {
+            match process.read(Address::new(buffer), result) {
+                Ok(()) => 0,
+                Err(source) => {
+                    return fail_state(
+                        tid,
+                        &base,
+                        &fp,
+                        &debug,
+                        crate::inspect("Process::read")(source),
+                    );
+                }
+            }
+        }
+        (None, None) => C::result(&hit),
+        (None, Some(float)) => {
             match linux::get_fp_state(tid).and_then(|state| C::read_float(&state, float)) {
                 Ok(value) => value,
                 Err(error) => return fail_state(tid, &base, &fp, &debug, error),
@@ -1003,7 +1192,7 @@ fn run<C: Convention>(
     };
     let cleanup = linux::restore_and_detach(tid, &base, Some(&fp), &debug, 0).err();
     CallOutcome {
-        result: Ok(result),
+        result: Ok(value),
         cleanup,
     }
 }
@@ -1264,6 +1453,11 @@ mod tests {
         }
     }
 
+    /// Places a request without structs.
+    fn plain<C: Convention>(spec: &CallSpec<'_>) -> Result<C::Arguments, SysError> {
+        C::arguments(spec, &Prototype::new(), 0)
+    }
+
     fn zeroed_registers() -> libc::user_regs_struct {
         // SAFETY: `user_regs_struct` is plain integer data; all-zero is valid.
         unsafe { std::mem::zeroed() }
@@ -1343,7 +1537,7 @@ mod tests {
 
     #[test]
     fn amd64_places_four_registers_then_the_stack_above_the_shadow_space() {
-        let arguments = Amd64::arguments(&spec(&[1, 2, 3, 4, 5, 6])).expect("arguments");
+        let arguments = plain::<Amd64>(&spec(&[1, 2, 3, 4, 5, 6])).expect("arguments");
         let mut registers = zeroed_registers();
         registers.rax = 99;
         Amd64::load(&mut registers, &arguments);
@@ -1367,7 +1561,7 @@ mod tests {
 
     #[test]
     fn amd64_register_only_calls_write_the_shadow_space_and_nothing_more() {
-        let arguments = Amd64::arguments(&spec(&[u64::MAX, 7])).expect("arguments");
+        let arguments = plain::<Amd64>(&spec(&[u64::MAX, 7])).expect("arguments");
         let mut registers = zeroed_registers();
         registers.r8 = 5;
         registers.r9 = 5;
@@ -1384,17 +1578,17 @@ mod tests {
         let mut request = spec(&[1]);
         request.abi = Abi::Thiscall;
         assert!(matches!(
-            Amd64::arguments(&request),
+            plain::<Amd64>(&request),
             Err(SysError::Unsupported { .. })
         ));
         let mut request = spec(&[1]);
         request.signature.wide_arguments = &[0];
         assert!(matches!(
-            Amd64::arguments(&request),
+            plain::<Amd64>(&request),
             Err(SysError::Unsupported { .. })
         ));
         assert!(matches!(
-            Amd64::arguments(&spec(&[0; MAX_ARGUMENTS + 1])),
+            plain::<Amd64>(&spec(&[0; MAX_ARGUMENTS + 1])),
             Err(SysError::InvalidArgument {
                 index: MAX_ARGUMENTS,
                 ..
@@ -1419,19 +1613,19 @@ mod tests {
         let mut request = spec(&[1]);
         request.function = 0x1_0000_0000;
         assert!(matches!(
-            I386::arguments(&request),
+            plain::<I386>(&request),
             Err(SysError::InvalidAddress { .. })
         ));
         let mut request = spec(&[1]);
         request.function = 0x40_1000;
         request.safe_point = Some(0x1_0000_0000);
         assert!(matches!(
-            I386::arguments(&request),
+            plain::<I386>(&request),
             Err(SysError::InvalidAddress { .. })
         ));
         request.safe_point = Some(0x40_2000);
         request.abi = Abi::Thiscall;
-        let layout = I386::arguments(&request).expect("layout");
+        let layout = plain::<I386>(&request).expect("layout");
         let mut registers = zeroed_registers();
         I386::load(&mut registers, &layout);
         assert_eq!(registers.rcx, 1);
@@ -1444,7 +1638,7 @@ mod tests {
     #[test]
     fn amd64_loads_vector_registers_only_for_floating_point_calls() {
         let saved = FpState::zeroed_legacy();
-        let integers = Amd64::arguments(&spec(&[1, 2])).expect("arguments");
+        let integers = plain::<Amd64>(&spec(&[1, 2])).expect("arguments");
         assert!(Amd64::call_fp(&saved, &integers).expect("state").is_none());
         assert_eq!(Amd64::float_result(&integers), None);
 
@@ -1453,7 +1647,7 @@ mod tests {
         let mut request = spec(&values);
         request.signature.float_arguments = &[(0, Float::F64), (4, Float::F64)];
         request.signature.float_return = Some(Float::F32);
-        let arguments = Amd64::arguments(&request).expect("arguments");
+        let arguments = plain::<Amd64>(&request).expect("arguments");
         let state = Amd64::call_fp(&saved, &arguments)
             .expect("state")
             .expect("vectors");
@@ -1481,7 +1675,7 @@ mod tests {
         let mut request = spec(&[1 << 32]);
         request.signature.float_arguments = &[(0, Float::F32)];
         assert!(matches!(
-            Amd64::arguments(&request),
+            plain::<Amd64>(&request),
             Err(SysError::InvalidArgument { index: 0, .. })
         ));
     }
@@ -1494,7 +1688,7 @@ mod tests {
         let mut request = spec(&values);
         request.function = 0x40_1000;
         request.signature.float_arguments = &[(0, Float::F32), (1, Float::F64)];
-        let integer_result = I386::arguments(&request).expect("arguments");
+        let integer_result = plain::<I386>(&request).expect("arguments");
         // Every 32-bit call starts on an empty x87 stack, whatever it returns.
         let start = I386::call_fp(&saved, &integer_result)
             .expect("state")
@@ -1503,7 +1697,7 @@ mod tests {
         assert_eq!(integer_result.layout.stack().len(), 3);
 
         request.signature.float_return = Some(Float::F64);
-        let arguments = I386::arguments(&request).expect("arguments");
+        let arguments = plain::<I386>(&request).expect("arguments");
         let start = I386::call_fp(&saved, &arguments)
             .expect("state")
             .expect("emptied stack");

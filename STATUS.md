@@ -1,9 +1,9 @@
 # Extraction status
 
-- Previous pushed commit: `cdee180`
-  (`call: add in-process calls and 64-bit Wine targets for 0.5.1`).
-- Previous review task: `call-local-wine64`.
-- Current task: `call-float-args` (DL-015) adds `float`/`double` arguments and return values to every path (native Linux, Windows `x86` and `x86_64`, Wine 32- and 64-bit, in-process) for the 0.5.1 release of `memdiver-call` and `memdiver-call-sys`, which is not yet published. The inject crates stay 0.5.0. Publishing follows the approved, pushed commit under the owner authorization in DL-014 item 7 (DL-015 item 7). Owner follow-up (DL-013 item 6) is still open: the CI MSRV job pins Rust 1.85 and needs 1.92.
+- Previous pushed commit: `f21e52d`
+  (`call: add float and double arguments and return values for 0.5.1`).
+- Previous review task: `call-float-args`.
+- Current task: `call-structs-variadic` (DL-016) adds structs passed and returned by value and variadic functions to every path (native Linux, Windows `x86` and `x86_64`, Wine 32- and 64-bit, in-process) as the additive 0.5.2 release of `memdiver-call` and `memdiver-call-sys`. The inject crates stay 0.5.0. 0.5.2 is not published: the owner publishes (DL-016 item 9). Owner follow-up (DL-013 item 6) is still open: the CI MSRV job pins Rust 1.85 and needs 1.92.
 - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
@@ -13,7 +13,7 @@
   fixtures; every commit requires a blocking extraction review
   (`extraction-review-gate`) with a budget of at most 5 reviews per commit
   (DL-011; the reviewer is told `Review N of 5`), no written-evidence layer and a
-  reviewer that reports only concrete defects (DL-012); nothing is published by agents except the 0.5.0 cascade the owner authorized in DL-013 item 5 and the 0.5.1 call crates in DL-014 item 7 — the owner publishes in
+  reviewer that reports only concrete defects (DL-012); nothing is published by agents except the 0.5.0 cascade the owner authorized in DL-013 item 5 and the 0.5.1 call crates in DL-014 item 7 (0.5.2 is the owner's to publish, DL-016) — the owner publishes in
   the order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
   (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only
   against fixture processes started by the tests. DL-003: closed by DL-014

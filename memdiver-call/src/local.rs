@@ -4,15 +4,19 @@
 //! process, on the calling thread, with the remote caller's argument model:
 //! up to six arguments in `u64` slots and the raw return value (`RAX` on
 //! `x86_64`, `EDX:EAX` on `x86`). Arguments are integers or pointers unless
-//! declared `float` or `double` with [`LocalFunction::with_float_arguments`];
+//! declared `float` or `double` with [`LocalFunction::with_float_arguments`]
+//! or structs with [`LocalFunction::with_struct_arguments`];
 //! [`LocalFunction::with_float_return`] makes the result the bits of a
-//! floating-point return value (`XMM0` on `x86_64`, `ST0` on `x86`).
+//! floating-point return value (`XMM0` on `x86_64`, `ST0` on `x86`), and a
+//! function declared with [`LocalFunction::with_struct_return`] is called with
+//! [`LocalFunction::call_struct`]. [`LocalFunction::with_variadic`] declares a
+//! variadic function.
 //!
 //! | Host | Conventions |
 //! |------|-------------|
 //! | Windows `x86` | `cdecl` ([`CallAbi::Auto`]), `stdcall`, `thiscall`, `fastcall`; 64-bit stack arguments with [`LocalFunction::with_wide_arguments`]; floating-point arguments on the stack |
 //! | Windows `x86_64` | Microsoft x64 ([`CallAbi::Auto`]); arguments 0-3 in both their general and their vector register |
-//! | Linux `x86_64` | SysV AMD64 ([`CallAbi::Auto`]); floating-point arguments in `XMM0`-`XMM5` in order |
+//! | Linux `x86_64` | SysV AMD64 ([`CallAbi::Auto`]); floating-point arguments in `XMM0`-`XMM7` in order |
 //!
 //! Prepare a function once with [`LocalFunction::new`], which checks the
 //! argument count at compile time and the address and convention at run
@@ -45,6 +49,39 @@
 //! // SAFETY: `add` is a `cdecl`/platform-default function of two integers.
 //! let sum = unsafe { function.call([2, 3]) }?;
 //! assert_eq!(sum as usize, 5);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! A struct argument's slot holds the address of the struct in this process;
+//! the call passes a copy the way the convention passes that struct:
+//!
+//! ```
+//! use memdiver_call::local::LocalFunction;
+//! use memdiver_call::{Address, CallAbi, Scalar, StructLayout};
+//!
+//! #[repr(C)]
+//! struct Pair {
+//!     a: i32,
+//!     b: i32,
+//! }
+//!
+//! extern "C" fn swap(pair: Pair) -> Pair {
+//!     Pair { a: pair.b, b: pair.a }
+//! }
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let layout = StructLayout::new(8, 4, &[(0, Scalar::I32), (4, Scalar::I32)])?;
+//! let address = Address::new(swap as extern "C" fn(Pair) -> Pair as usize as u64);
+//! let function = LocalFunction::<1>::new(address, CallAbi::Auto)?
+//!     .with_struct_arguments(&[(0, &layout)])?
+//!     .with_struct_return(&layout)?;
+//! let pair = Pair { a: 1, b: 2 };
+//! let mut result = [0u8; 8];
+//! // SAFETY: the declarations match `swap`; the slot holds the address of a
+//! // live `Pair`.
+//! unsafe { function.call_struct([&raw const pair as usize as u64], &mut result) }?;
+//! assert_eq!(result, [2, 0, 0, 0, 1, 0, 0, 0]);
 //! # Ok(())
 //! # }
 //! ```

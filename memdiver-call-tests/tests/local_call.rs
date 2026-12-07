@@ -84,6 +84,132 @@ fn bad_float_declarations_are_refused_when_prepared() {
     ));
 }
 
+/// `struct Triple { int32_t a, b, c; }`: by pointer to a copy and through a
+/// hidden pointer on Windows, in two integer registers on Linux.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Triple {
+    a: i32,
+    b: i32,
+    c: i32,
+}
+
+/// `struct Big { int64_t v[5]; }`: in memory everywhere.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Big {
+    v: [i64; 5],
+}
+
+/// The layout of [`Triple`].
+fn triple_layout() -> memdiver_call::StructLayout {
+    use memdiver_call::Scalar;
+    memdiver_call::StructLayout::new(
+        12,
+        4,
+        &[(0, Scalar::I32), (4, Scalar::I32), (8, Scalar::I32)],
+    )
+    .expect("layout")
+}
+
+/// The layout of [`Big`].
+fn big_layout() -> memdiver_call::StructLayout {
+    let fields: Vec<(usize, memdiver_call::Scalar)> = (0..5)
+        .map(|index| (index * 8, memdiver_call::Scalar::I64))
+        .collect();
+    memdiver_call::StructLayout::new(40, 8, &fields).expect("layout")
+}
+
+/// The bytes of a `Big`.
+fn big_bytes(v: [i64; 5]) -> Vec<u8> {
+    v.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+extern "C" fn struct_sum(weight: i32, triple: Triple, big: Big) -> i64 {
+    i64::from(weight)
+        + i64::from(triple.a) * 10
+        + i64::from(triple.b) * 100
+        + i64::from(triple.c) * 1000
+        + big.v.iter().sum::<i64>() * 10_000
+}
+
+extern "C" fn struct_make(triple: Triple, scale: i32) -> Big {
+    Big {
+        v: [
+            i64::from(triple.a),
+            i64::from(triple.b),
+            i64::from(triple.c),
+            i64::from(scale),
+            (i64::from(triple.a) * i64::from(scale)) << 33,
+        ],
+    }
+}
+
+#[test]
+fn structs_pass_and_return_by_value() -> Result<(), Error> {
+    let sum = LocalFunction::<3>::new(
+        address!(struct_sum as extern "C" fn(i32, Triple, Big) -> i64),
+        CallAbi::Auto,
+    )?
+    .with_struct_arguments(&[(1, &triple_layout()), (2, &big_layout())])?;
+    let triple = Triple { a: 1, b: 2, c: 3 };
+    let big = Big { v: [1, 2, 3, 4, 5] };
+    // SAFETY: the declarations match `struct_sum`; the struct slots hold
+    // the addresses of live values of the declared layouts.
+    let raw = unsafe {
+        sum.call([
+            7,
+            &raw const triple as usize as u64,
+            &raw const big as usize as u64,
+        ])
+    }?;
+    assert_eq!(raw as i64, 7 + 10 + 200 + 3000 + 150_000);
+
+    let make = LocalFunction::<2>::new(
+        address!(struct_make as extern "C" fn(Triple, i32) -> Big),
+        CallAbi::Auto,
+    )?
+    .with_struct_arguments(&[(0, &triple_layout())])?
+    .with_struct_return(&big_layout())?;
+    let mut result = [0u8; 40];
+    // SAFETY: as above, with a `Big` returned.
+    unsafe { make.call_struct([&raw const triple as usize as u64, 6], &mut result) }?;
+    assert_eq!(result[..], big_bytes([1, 2, 3, 6, 6 << 33])[..]);
+    Ok(())
+}
+
+#[test]
+fn variadic_functions_receive_integers_doubles_and_pointers() -> Result<(), Error> {
+    unsafe extern "C" {
+        fn sprintf(buffer: *mut u8, format: *const u8, ...) -> i32;
+    }
+    let function = LocalFunction::<6>::new(
+        address!(sprintf as unsafe extern "C" fn(*mut u8, *const u8, ...) -> i32),
+        CallAbi::Auto,
+    )?
+    .with_variadic(2)?
+    .with_float_arguments(&[(3, Float::F64), (5, Float::F64)])?;
+    let mut buffer = [0u8; 32];
+    let format = c"%d|%.3f|%s|%.2f";
+    // SAFETY: `sprintf` is variadic after two named parameters; the format
+    // consumes an int, a double, a string and a double, and the buffer holds
+    // the output.
+    let written = unsafe {
+        function.call([
+            buffer.as_mut_ptr() as usize as u64,
+            format.as_ptr() as usize as u64,
+            u64::from(7u32),
+            0.5f64.to_bits(),
+            c"x".as_ptr() as usize as u64,
+            (-3.25f64).to_bits(),
+        ])
+    }?;
+    let expected = b"7|0.500|x|-3.25";
+    assert_eq!(written as u32 as usize, expected.len());
+    assert_eq!(&buffer[..expected.len()], expected);
+    Ok(())
+}
+
 #[cfg(target_arch = "x86_64")]
 mod x86_64 {
     use super::*;
@@ -535,6 +661,54 @@ mod x86 {
             assert_eq!(f32::from_bits(half as u32), round as f32 * 0.5);
         }
         Ok(())
+    }
+
+    extern "stdcall" fn stdcall_struct(triple: Triple, scale: u32) -> Big {
+        Big {
+            v: [
+                i64::from(triple.a),
+                i64::from(triple.b),
+                i64::from(triple.c),
+                i64::from(scale),
+                -1,
+            ],
+        }
+    }
+
+    #[test]
+    fn stdcall_pops_struct_arguments_and_the_hidden_pointer() -> Result<(), Error> {
+        let function = LocalFunction::<2>::new(
+            address!(stdcall_struct as extern "stdcall" fn(Triple, u32) -> Big),
+            CallAbi::Stdcall,
+        )?
+        .with_struct_arguments(&[(0, &triple_layout())])?
+        .with_struct_return(&big_layout())?;
+        let triple = Triple { a: 4, b: 5, c: 6 };
+        let mut result = [0u8; 40];
+        for _ in 0..3 {
+            // SAFETY: the declarations match `stdcall_struct`.
+            unsafe { function.call_struct([&raw const triple as usize as u64, 9], &mut result) }?;
+            assert_eq!(result[..], big_bytes([4, 5, 6, 9, -1])[..]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn struct_conventions_the_compilers_disagree_on_are_refused() {
+        extern "fastcall" fn fast(_: u32, _: u32) {}
+        let fastcall = prepare!(2, fast as extern "fastcall" fn(u32, u32), CallAbi::Fastcall);
+        assert!(matches!(
+            fastcall.with_struct_arguments(&[(1, &triple_layout())]),
+            Err(LocalError::Unsupported { .. })
+        ));
+        assert!(matches!(
+            fastcall.with_struct_return(&triple_layout()),
+            Err(LocalError::Unsupported { .. })
+        ));
+        assert!(matches!(
+            fastcall.with_variadic(1),
+            Err(LocalError::Unsupported { .. })
+        ));
     }
 
     #[test]

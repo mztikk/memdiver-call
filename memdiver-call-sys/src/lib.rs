@@ -26,6 +26,12 @@
 //! | Linux `x86_64` → 64-bit Wine PE | `ptrace`, the Microsoft x64 convention + a safe point in PE code |
 //! | In-process, every host above | one stack-restoring assembly thunk per host ([`local`]) |
 //!
+//! Every backend takes declared argument and return types: [`Signature`]
+//! (64-bit `x86` arguments, `float`/`double` arguments and return) and
+//! [`Prototype`] (structs by value, a struct return and a variadic parameter
+//! list, through the `call_prototype` entry points). [`check_prototype`]
+//! refuses what a [`Convention`] cannot place without touching any process.
+//!
 //! Any other host fails to compile with an explicit diagnostic. Every
 //! `unsafe` block in this crate carries a `// SAFETY:` comment naming the
 //! invariant it relies on.
@@ -34,6 +40,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(unreachable_pub)]
 
+mod check;
 mod error;
 
 #[cfg(any(target_os = "linux", test))]
@@ -44,9 +51,12 @@ mod frame;
 mod frame_win64;
 #[cfg(any(target_os = "linux", test))]
 mod frame_x86;
+mod structs;
 #[cfg(any(windows, test))]
 mod stub;
 mod types;
+#[cfg(any(target_arch = "x86_64", target_os = "linux", test))]
+mod win64_args;
 #[cfg(any(target_arch = "x86", target_os = "linux", test))]
 mod x86_args;
 #[cfg(any(target_os = "linux", test))]
@@ -62,15 +72,17 @@ pub mod wine;
 #[cfg(target_os = "linux")]
 pub mod wine32;
 
+pub use check::{Convention, check_prototype};
 pub(crate) use error::inspect;
 pub use error::{CallOutcome, CallStatus, OsFailure, SysError};
-pub use types::{Float, Signature};
+pub use structs::{LayoutError, MAX_STRUCT_SIZE, Scalar, StructLayout, StructValue};
+pub use types::{Float, Prototype, Signature};
 
 #[cfg(target_os = "linux")]
 pub use linux::{Attached, attach};
 
 #[cfg(windows)]
-pub use windows::{Execution, call, call_typed, open_execution};
+pub use windows::{Execution, call, call_prototype, call_typed, open_execution};
 
 /// The maximum number of `u64` argument slots a call may use.
 pub const MAX_ARGUMENTS: usize = 6;

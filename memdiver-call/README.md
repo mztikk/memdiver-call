@@ -54,8 +54,11 @@ injection for its own sake.
 | Same-bitness target | yes | yes | yes |
 | 0–6 integer/pointer arguments (`u64` slots) | yes | yes | yes (each value must fit in 32 bits) |
 | Integer/pointer return as `u64` | yes | yes | yes (`EDX:EAX`) |
-| `float`/`double` arguments (`with_float_arguments`) | `XMM0`–`XMM5` in order | `XMM0`–`XMM3` by position, then stack | stack slots |
+| `float`/`double` arguments (`with_float_arguments`) | `XMM0`–`XMM7` in order | `XMM0`–`XMM3` by position, then stack | stack slots |
 | `float`/`double` return (`with_float_return`) | `XMM0` | `XMM0` | `ST0` |
+| Structs by value (`with_struct_arguments`, up to 128 bytes) | by eightbyte in integer and vector registers up to 16 bytes, else on the stack | 1/2/4/8 bytes as an integer, others by pointer to a copy | copied onto the stack (not `fastcall`) |
+| Struct return (`with_struct_return` + `call_struct`) | `RAX`/`RDX`/`XMM0`/`XMM1` up to 16 bytes, else hidden pointer | `RAX` for 1/2/4/8 bytes, else hidden pointer | `EDX:EAX` for 1/2/4/8 bytes, else hidden pointer (not `thiscall`/`fastcall`) |
+| Variadic functions (`with_variadic`) | yes (`AL` = vector registers used) | yes | `cdecl` only |
 | `Auto` ABI | SysV AMD64 | Microsoft x64 | `cdecl` |
 | `cdecl` | — | — | yes |
 | `stdcall` | — | — | yes |
@@ -66,7 +69,7 @@ injection for its own sake.
 | Timeout / cancellation | no | no | no |
 | Cross-bitness / WOW64 | no | no | no |
 | ARM64 | no | no | no |
-| SIMD vectors, `long double`, struct-by-value, variadic | no | no | no |
+| SIMD vectors, `long double`, structs over 128 bytes | no | no | no |
 | General remote allocation / string marshalling | no | no | no |
 
 Anything outside the matrix returns `memdiver_call::Error::Unsupported` or is
@@ -84,6 +87,9 @@ except for the explicit native-Linux-to-Wine modes below.
 | `cdecl` / `stdcall` / `thiscall` / `fastcall` | yes |
 | `u64` result (`EDX:EAX`) | yes |
 | `float`/`double` result | yes (read from `ST0`; a function that leaves none fails with `CallStatus::NoFloatResult`) |
+| Structs by value | yes (copied onto the stack; not `fastcall`) |
+| Struct return (`call_struct`) | yes (`EDX:EAX` for 1/2/4/8 bytes, else a hidden pointer to a buffer in the call frame; not `thiscall`/`fastcall`) |
+| Variadic functions | yes (`cdecl`) |
 | `with_safe_point` | yes; required whenever the thread stop is not already in 32-bit mode |
 | `with_thread` beyond the main thread | no |
 | `call_export` | no; pass the function address |
@@ -100,6 +106,9 @@ except for the explicit native-Linux-to-Wine modes below.
 | `float`/`double` arguments | yes (`XMM0`–`XMM3` by position, then stack slots) |
 | `u64` result (`RAX`) | yes |
 | `float`/`double` result | yes (`XMM0`) |
+| Structs by value | yes (1/2/4/8 bytes as an integer, others by pointer to a copy in the call frame) |
+| Struct return (`call_struct`) | yes (`RAX` for 1/2/4/8 bytes, else a hidden pointer to a buffer in the call frame) |
+| Variadic functions | yes |
 | `with_safe_point` | yes; must lie in a 64-bit PE image, and is required whenever the thread stop is not already in PE code |
 | `with_thread` beyond the main thread | no |
 | `call_export` | no; pass the function address |
@@ -118,10 +127,13 @@ refuses the other bitness with `Error::Unsupported`.
 | `Auto` ABI | SysV AMD64 | Microsoft x64 | `cdecl` |
 | `cdecl` / `stdcall` / `thiscall` / `fastcall` | — | — | yes |
 | 64-bit stack arguments (`with_wide_arguments`) | — | — | yes |
-| `float`/`double` arguments (`with_float_arguments`) | `XMM0`–`XMM5` in order | `XMM0`–`XMM3` by position, then stack | stack slots |
+| `float`/`double` arguments (`with_float_arguments`) | `XMM0`–`XMM7` in order | `XMM0`–`XMM3` by position, then stack | stack slots |
 | `float`/`double` return (`with_float_return`) | `XMM0` | `XMM0` | `ST0`, popped |
+| Structs by value (`with_struct_arguments`; the slot holds the struct's address) | yes | yes | yes (not `fastcall`) |
+| Struct return (`with_struct_return` + `unsafe call_struct`) | yes | yes | yes (not `thiscall`/`fastcall`) |
+| Variadic functions (`with_variadic`) | yes | yes | `cdecl` only |
 | Allocation-free call (safe inside a hook) | yes | yes | yes |
-| SIMD vectors, `long double`, struct-by-value, variadic | no | no | no |
+| SIMD vectors, `long double`, structs over 128 bytes | no | no | no |
 
 `new` refuses a null address, an address outside an executable region of the
 calling process, and a convention the platform does not have; `call` refuses a
@@ -172,6 +184,73 @@ and the vector register of their position, so the backend loads both. SysV
 AMD64 counts integer and floating-point arguments separately and sets `AL` to
 the number of vector registers used. A floating-point result is read from
 `XMM0` on `x86_64` and from `ST0` on `x86`.
+
+### Structs by value and variadic functions
+
+A struct passed by value is described by a `StructLayout` (size, alignment,
+and the scalar field at each offset, which decide where SysV AMD64 places
+it) and carried by a `StructValue` with its bytes in the target's layout. Its
+`u64` slot is a placeholder and must be 0:
+
+```rust
+use memdiver_call::{
+    Address, CallOptions, Float, RemoteCaller, Scalar, StructLayout, StructValue,
+};
+
+// struct Vec2 { float x, y; };  float length(int id, struct Vec2 v);
+let vec2 = StructLayout::new(8, 4, &[(0, Scalar::F32), (4, Scalar::F32)])?;
+let bytes = [3.0f32.to_le_bytes(), 4.0f32.to_le_bytes()].concat();
+let options = CallOptions::new()
+    .with_struct_arguments(&[(1, StructValue::new(vec2.clone(), &bytes)?)])
+    .with_float_return(Float::F32);
+let raw = caller.call(Address::new(length), &[7, 0], &options)?;
+
+// struct Vec2 make(float x, float y);
+let options = CallOptions::new()
+    .with_float_arguments(&[(0, Float::F32), (1, Float::F32)])
+    .with_struct_return(vec2);
+let bytes: Vec<u8> = caller.call_struct(Address::new(make), &args, &options)?;
+```
+
+The backend passes each struct the way the convention passes it: SysV
+AMD64 classifies structs of up to 16 bytes by eightbyte into integer and
+vector registers and puts larger ones (or ones whose registers have run out)
+on the stack; Microsoft x64 passes structs of 1, 2, 4 or 8 bytes as integers
+and any other by the address of a 16-byte aligned copy; `x86` copies the
+struct onto the stack. A struct return comes back in registers or through a
+hidden pointer to a buffer; the copies and buffers live in the call frame on
+Linux and Wine targets (above the return address and the stack arguments,
+below the interrupted stack pointer) and in the call's data page on Windows.
+`call_struct` returns the bytes, exactly the layout's size.
+
+This is the C convention of free functions. On `x86`, what MSVC and MinGW
+do differently is refused before the call: struct arguments to `fastcall`, a
+struct `thiscall` `this`, struct returns from `thiscall` and `fastcall`, and
+a returned struct holding a single `float` or `double`. Whether an `x86`
+struct comes back in `EDX:EAX` follows its size, as MSVC decides it; MinGW
+GCC also looks at the field types and returns some structs of 1, 2, 4 or 8
+bytes in memory, such as one with an array field of 3 or 6 bytes (`struct {
+char c[3]; char d; }`). A layout of scalar fields cannot express that, so such
+a MinGW function cannot be called with a declared struct return. MSVC returns
+a struct from a C++ member function through a hidden pointer whatever its
+size; call those with an explicit pointer argument instead.
+
+A variadic function declares how many named parameters precede the `...`.
+C passes a `float` through `...` as a `double`, so a variadic `f32` is
+refused:
+
+```rust
+// int sprintf(char *buffer, const char *format, ...);
+let options = CallOptions::new()
+    .with_variadic(2)
+    .with_float_arguments(&[(3, Float::F64)]);
+let args = [buffer, format, 42, 2.5f64.to_bits()];
+let written = caller.call(Address::new(sprintf), &args, &options)?;
+```
+
+SysV AMD64 sets `AL` to the number of vector registers used, Microsoft x64
+also passes each floating-point value among the first four arguments in its
+general register, and on `x86` a variadic function must be `cdecl`.
 
 ## Calling a Windows process under Wine
 
@@ -314,8 +393,9 @@ The API is safe Rust with respect to the caller's own memory, but a remote call
 can **crash or corrupt the target**. The library cannot validate a function
 signature, a calling convention, an argument layout, or the side effects of the
 called code. Pointer arguments are raw target addresses; the caller owns the
-pointed-to memory and its lifetime. v1 does not copy strings, structs, or
-buffers into the target.
+pointed-to memory and its lifetime. The library does not copy strings or
+buffers into the target; struct arguments passed by value are copied into the
+call frame or data page for the duration of the call only.
 
 Deadlock is possible: on Linux the target's main thread is redirected, so a
 function that needs a lock held by another thread — or that assumes it runs on
@@ -343,9 +423,12 @@ Use this only on processes you own or are explicitly authorized to inspect.
 * **Linux `x86`, ARM64, cross-bitness, and WOW64** are unsupported.
 * **Only the main Linux thread** can be selected; any other TID is
   `Unsupported`.
-* **No SIMD vector, `long double`, struct-by-value, variadic, or C++
-  `thiscall`-on-`x86_64`** argument support. `float` and `double` arguments
-  and returns are supported once declared.
+* **No SIMD vector, `long double`, or C++ `thiscall`-on-`x86_64`** argument
+  support, and no struct over 128 bytes. `float`, `double`, structs by value
+  and variadic calls are supported once declared. A struct's layout is the
+  caller's: the library cannot see the target's struct definition. On `x86`
+  the struct cases where MSVC and MinGW disagree are refused, and MSVC's C++
+  member functions return structs differently from free functions.
 * **No general remote allocation** or string/struct marshalling.
 * **The call is synchronous** and runs to completion; there is no
   `RemoteCall` handle.
@@ -360,8 +443,8 @@ Use this only on processes you own or are explicitly authorized to inspect.
   point there is refused rather than trusted.
 * **In-process calls**: the caller vouches for the signature, the
   convention, and the calling thread; a wrong declaration is undefined
-  behaviour, exactly as with a transmuted function pointer. No struct
-  return, no variadic callee.
+  behaviour, exactly as with a transmuted function pointer. A struct argument's
+  slot holds the address of the struct in the calling process.
 * **Stack headroom:** the call frame is placed below the interrupted `RSP` and
   only 4 KiB of mapped stack below it is guaranteed. A callee with a large
   stack frame or deep recursion can reach the guard page and crash the target.
@@ -490,9 +573,10 @@ WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
 They spawn a 32-bit Windows fixture under Wine with a spin-loop tick, find the
 PE-hosting process as a child subreaper, and exercise the safe point,
 `cdecl`/`stdcall`/`thiscall`/`fastcall`, pointer arguments, floating-point
-arguments and `ST0` results (and the report of a missing one), a safe point
-reached with a full `x87` stack, timeout, target exit, and serialized
-concurrent calls.
+arguments and `ST0` results (and the report of a missing one), struct
+arguments and returns (with a `stdcall` struct call and the refusals), a
+variadic `sprintf`, a safe point reached with a full `x87` stack, timeout,
+target exit, and serialized concurrent calls.
 
 ### Wine 64-bit tests
 
@@ -507,7 +591,9 @@ cargo test -p memdiver-call-tests --features wine64-tests --test wine64 \
 
 They use the prefix `target/wine64-test-prefix` and cover the register and
 stack arguments (with the shadow space), a full 64-bit return, pointer
-arguments, floating-point arguments by position and an `XMM0` result, a call from a stop in PE code without a safe point, the refusal of
+arguments, floating-point arguments by position and an `XMM0` result, struct
+arguments and returns, a variadic `sprintf`, a call from a stop in PE code
+without a safe point, the refusal of
 a stop in Wine's Unix side and of a safe point outside a PE image, the
 convention refusals, timeout, target exit, serialized concurrent calls, and
 the refusal of each constructor for the other bitness.
@@ -518,8 +604,8 @@ Rust 1.92 (edition 2024). Licensed under MIT OR Apache-2.0.
 
 ## Version
 
-`memdiver-call` 0.5.1 and `memdiver-call-sys` 0.5.1 are published on
-crates.io:
+This source is `memdiver-call` 0.5.2 and `memdiver-call-sys` 0.5.2. The
+crates are on crates.io:
 
 * https://crates.io/crates/memdiver-call
 * https://crates.io/crates/memdiver-call-sys

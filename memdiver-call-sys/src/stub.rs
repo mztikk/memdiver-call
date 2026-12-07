@@ -6,12 +6,12 @@
 //! bytes rather than copied from a compiled function: relocating compiled code
 //! is not a valid stub strategy.
 
-#[cfg(any(target_arch = "x86_64", test))]
-use crate::MAX_ARGUMENTS;
 #[cfg(any(target_arch = "x86", test))]
 use crate::types::Float;
+#[cfg(any(target_arch = "x86_64", test))]
+use crate::win64_args::MAX_POSITIONS;
 #[cfg(any(target_arch = "x86", test))]
-use crate::x86_args::X86Layout;
+use crate::x86_args::{MAX_STACK_SLOTS, X86Layout};
 
 /// How a `x86_64` stub uses the vector registers.
 #[cfg(any(target_arch = "x86_64", test))]
@@ -48,6 +48,7 @@ pub(crate) struct GeneratedStub {
 /// mov r9,  arg3
 /// mov rax, arg4 ; mov [rsp+0x20], rax
 /// mov rax, arg5 ; mov [rsp+0x28], rax
+/// [mov rax, arg6 ; mov [rsp+0x30], rax]    ; a seventh position
 /// [movq xmm0, rcx ; movq xmm1, rdx ; movq xmm2, r8 ; movq xmm3, r9]
 /// xor eax, eax                 ; AL = 0 vector registers (variadic ABI)
 /// <call the function: E8 rel32 or mov r11, imm64; call r11>
@@ -59,6 +60,11 @@ pub(crate) struct GeneratedStub {
 /// ret
 /// ```
 ///
+/// `args` are the convention's positions: up to six arguments and the
+/// hidden pointer of a struct returned in memory. `0x38` bytes hold the
+/// shadow space and three stack positions and keep `RSP` 16-byte aligned at
+/// the call.
+///
 /// `result` must point to a zeroed 16-byte block in a writable remote
 /// allocation that is separate from the stub page.
 #[cfg(any(target_arch = "x86_64", test))]
@@ -69,13 +75,13 @@ pub(crate) fn build_x64(
     args: &[u64],
     vectors: VectorUse,
 ) -> GeneratedStub {
-    debug_assert!(args.len() <= MAX_ARGUMENTS);
+    debug_assert!(args.len() <= MAX_POSITIONS);
 
     let mut bytes = Vec::with_capacity(128);
     // endbr64: a no-op without CET-IBT, and a valid indirect-branch target
     // when the stub is entered as the thread start routine.
     bytes.extend_from_slice(&[0xF3, 0x0F, 0x1E, 0xFA]);
-    // sub rsp, 0x38 — shadow space, two stack slots, 16-byte alignment.
+    // sub rsp, 0x38 — shadow space, three stack slots, 16-byte alignment.
     bytes.extend_from_slice(&[0x48, 0x83, 0xEC, 0x38]);
 
     mov_imm64(&mut bytes, 0x48, 0xB9, argument(args, 0)); // rcx
@@ -86,6 +92,10 @@ pub(crate) fn build_x64(
     bytes.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0x20]); // mov [rsp+0x20], rax
     mov_imm64(&mut bytes, 0x48, 0xB8, argument(args, 5)); // rax
     bytes.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0x28]); // mov [rsp+0x28], rax
+    if args.len() > 6 {
+        mov_imm64(&mut bytes, 0x48, 0xB8, argument(args, 6)); // rax
+        bytes.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0x30]); // mov [rsp+0x30], rax
+    }
     if vectors.arguments {
         bytes.extend_from_slice(&[0x66, 0x48, 0x0F, 0x6E, 0xC1]); // movq xmm0, rcx
         bytes.extend_from_slice(&[0x66, 0x48, 0x0F, 0x6E, 0xCA]); // movq xmm1, rdx
@@ -161,9 +171,9 @@ pub(crate) fn build_x86(
     layout: &X86Layout,
     float_result: Option<Float>,
 ) -> GeneratedStub {
-    debug_assert!(layout.stack().len() <= 12);
+    debug_assert!(layout.stack().len() <= MAX_STACK_SLOTS);
 
-    let mut bytes = Vec::with_capacity(96);
+    let mut bytes = Vec::with_capacity(96 + 11 * layout.stack().len());
     // endbr32: a no-op without CET-IBT.
     bytes.extend_from_slice(&[0xF3, 0x0F, 0x1E, 0xFB]);
     // push ebp; mov ebp, esp; and esp, -16
@@ -173,12 +183,22 @@ pub(crate) fn build_x86(
     // aligned ESP, so a multiple-of-16 reservation keeps it aligned.
     let stack_bytes = layout.stack().len() * 4;
     let reservation = (stack_bytes + 15) & !15;
-    if reservation > 0 {
+    if reservation > 0x7F {
+        bytes.extend_from_slice(&[0x81, 0xEC]); // sub esp, imm32
+        bytes.extend_from_slice(&(reservation as u32).to_le_bytes());
+    } else if reservation > 0 {
         bytes.extend_from_slice(&[0x83, 0xEC, reservation as u8]); // sub esp, imm8
     }
     for (index, value) in layout.stack().iter().enumerate() {
-        // mov dword ptr [esp + 4*index], imm32
-        bytes.extend_from_slice(&[0xC7, 0x44, 0x24, (index * 4) as u8]);
+        let offset = index * 4;
+        if offset > 0x7F {
+            // mov dword ptr [esp + disp32], imm32
+            bytes.extend_from_slice(&[0xC7, 0x84, 0x24]);
+            bytes.extend_from_slice(&(offset as u32).to_le_bytes());
+        } else {
+            // mov dword ptr [esp + disp8], imm32
+            bytes.extend_from_slice(&[0xC7, 0x44, 0x24, offset as u8]);
+        }
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 
@@ -560,5 +580,81 @@ mod tests {
         assert_eq!(single.bytes[24], 0xA3);
         assert_eq!(double.bytes.len(), plain.bytes.len() + 8);
         assert_eq!(single.bytes.len(), plain.bytes.len() + 9);
+    }
+
+    #[test]
+    fn x64_a_seventh_position_goes_above_the_sixth() {
+        let stub = build_x64(
+            0x2000_0000,
+            0x2000_1000,
+            0x3000_0000,
+            &[1, 2, 3, 4, 5, 6, 7],
+            VectorUse::default(),
+        );
+        // After the sixth store at 78: mov rax, 7 ; mov [rsp+0x30], rax.
+        assert_eq!(&stub.bytes[78..88], &[0x48, 0xB8, 7, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&stub.bytes[88..93], &[0x48, 0x89, 0x44, 0x24, 0x30]);
+        assert_eq!(&stub.bytes[93..95], &[0x31, 0xC0]);
+        assert_eq!(stub.bytes.len(), 119 + 15);
+    }
+
+    #[test]
+    fn x86_large_stack_images_use_32_bit_displacements() {
+        use crate::structs::{MAX_STRUCT_SIZE, Scalar, StructLayout};
+        use crate::types::NO_STRUCTS;
+
+        let largest = StructLayout::new(MAX_STRUCT_SIZE, 4, &[(0, Scalar::I32)]).expect("layout");
+        let classes = crate::types::Classes::default()
+            .with_structs(2, [(0, largest.shape()), (1, largest.shape())])
+            .expect("declared");
+        let first = [0x11u8; MAX_STRUCT_SIZE];
+        let second = [0x22u8; MAX_STRUCT_SIZE];
+        let mut structs = NO_STRUCTS;
+        structs[0] = &first;
+        structs[1] = &second;
+        let layout = x86_args::build(X86Abi::Cdecl, &[0, 0], &classes, &structs).expect("layout");
+        assert_eq!(layout.stack().len(), 64);
+        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
+        let bytes = &stub.bytes;
+        // sub esp, 256 needs a 32-bit immediate.
+        assert_eq!(&bytes[10..16], &[0x81, 0xEC, 0x00, 0x01, 0x00, 0x00]);
+        // Slot 31 at [esp+124] still has an 8-bit displacement...
+        let slot31 = 16 + 31 * 8;
+        assert_eq!(
+            &bytes[slot31..slot31 + 8],
+            &[0xC7, 0x44, 0x24, 124, 0x11, 0x11, 0x11, 0x11]
+        );
+        // ...and slot 32 at [esp+128] a 32-bit one.
+        let slot32 = slot31 + 8;
+        assert_eq!(
+            &bytes[slot32..slot32 + 11],
+            &[0xC7, 0x84, 0x24, 128, 0, 0, 0, 0x22, 0x22, 0x22, 0x22]
+        );
+        let last = slot32 + 31 * 11;
+        assert_eq!(
+            &bytes[last..last + 11],
+            &[0xC7, 0x84, 0x24, 252, 0, 0, 0, 0x22, 0x22, 0x22, 0x22]
+        );
+        // The call follows directly.
+        assert_eq!(bytes[last + 11], 0xE8);
+    }
+
+    #[test]
+    fn the_largest_x86_stub_fits_in_one_page() {
+        use crate::structs::{MAX_STRUCT_SIZE, Scalar, StructLayout};
+        use crate::types::NO_STRUCTS;
+
+        let largest = StructLayout::new(MAX_STRUCT_SIZE, 4, &[(0, Scalar::I32)]).expect("layout");
+        let classes = crate::types::Classes::default()
+            .with_structs(6, (0..6).map(|index| (index, largest.shape())))
+            .expect("declared")
+            .with_struct_result(largest.shape());
+        let bytes = [0u8; MAX_STRUCT_SIZE];
+        let mut structs = NO_STRUCTS;
+        structs.fill(&bytes);
+        let layout = x86_args::build(X86Abi::Cdecl, &[0; 6], &classes, &structs).expect("layout");
+        assert_eq!(layout.stack().len(), MAX_STACK_SLOTS);
+        let stub = build_x86(0x0040_0000, 0x7FFF_0000, 0x0050_0000, &layout, None);
+        assert!(stub.bytes.len() <= 4096, "{} bytes", stub.bytes.len());
     }
 }

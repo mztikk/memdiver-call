@@ -4,6 +4,50 @@ All notable changes to `memdiver-call` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-07
+
+### Added
+
+- Structs passed by value on every target: `CallOptions::
+  with_struct_arguments` (with the `struct_arguments` getter) and the
+  re-exported `StructLayout`, `StructValue`, `Scalar`, `LayoutError` and
+  `MAX_STRUCT_SIZE`. A layout gives the size (1 to 128 bytes), the alignment
+  and the scalar field at each offset; the value carries the bytes. The
+  argument's `u64` slot is a placeholder and must be 0. SysV AMD64 classifies
+  structs of up to 16 bytes by eightbyte into integer and vector registers
+  and passes larger ones, or ones whose registers have run out, on the stack;
+  Microsoft x64 passes structs of 1, 2, 4 or 8 bytes as integers and others
+  by the address of a 16-byte aligned copy; `x86` copies them onto the stack.
+- Structs returned by value: `CallOptions::with_struct_return` (with the
+  `struct_return` getter) and `RemoteCaller::call_struct`, which returns the
+  struct's bytes. The struct comes back in `RAX`/`RDX`/`XMM0`/`XMM1` (SysV, up
+  to 16 bytes), `RAX` (Microsoft x64) or `EDX:EAX` (`x86`) for 1, 2, 4 or 8
+  bytes, and otherwise through a hidden pointer to a buffer the backend
+  provides. `call` refuses a declared struct return and `call_struct` its
+  absence.
+- Variadic functions: `CallOptions::with_variadic` (with the `variadic`
+  getter) declares the named parameters before the `...`. An `f32` among the
+  variadic arguments is refused, since C promotes it to `double`; on `x86` the
+  function must be `cdecl`.
+- `local::LocalFunction::with_struct_arguments`, `with_struct_return`,
+  `with_variadic` and the `unsafe` `call_struct`: the same for in-process
+  calls. A struct argument's slot holds the address of the struct in the
+  calling process; calls still allocate nothing.
+
+### Changed
+
+- On `x86`, what MSVC and MinGW place differently is refused before the
+  call: struct arguments to `fastcall`, a struct `thiscall` `this`, struct
+  returns from `thiscall` and `fastcall`, a returned struct holding a single
+  `float` or `double`, and a struct aligned to more than 8 bytes.
+- Every declaration is now also checked by `memdiver_call_sys::
+  check_prototype` during validation, before the per-call attach or remote
+  thread.
+- A native Linux call and a SysV in-process call load all eight vector
+  argument registers (`XMM0`-`XMM7`), which struct arguments can need.
+- `with_float_return` and `with_struct_return` replace each other.
+- Requires `memdiver-call-sys` 0.5.2.
+
 ## [0.5.1] - 2026-12-07
 
 ### Added

@@ -262,6 +262,194 @@ pub extern "stdcall" fn fixture_stdcall_float(a: f64, b: f32) -> f64 {
     a - f64::from(b)
 }
 
+/// `struct Pair { int32_t a, b; }`: 8 bytes, in registers everywhere.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Pair {
+    a: i32,
+    b: i32,
+}
+
+/// `struct Vec2 { float x, y; }`: one SSE eightbyte on SysV, an integer on
+/// Microsoft x64.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Vec2 {
+    x: f32,
+    y: f32,
+}
+
+/// `struct Mixed { double d; int32_t i; }`: 16 bytes, an SSE and an integer
+/// eightbyte on SysV, by pointer on Microsoft x64.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Mixed {
+    d: f64,
+    i: i32,
+}
+
+/// `struct Triple { int32_t a, b, c; }`: 12 bytes, two integer eightbytes on
+/// SysV, by pointer on Microsoft x64, returned through a hidden pointer on
+/// Windows.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Triple {
+    a: i32,
+    b: i32,
+    c: i32,
+}
+
+/// `struct Big { int64_t v[5]; }`: 40 bytes, in memory everywhere.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Big {
+    v: [i64; 5],
+}
+
+/// Weighs every field of five struct arguments of every class.
+///
+/// SysV places `weight` in `RDI`, `pair` in `RSI`, `vector` in `XMM0`,
+/// `mixed` in `XMM1` and `RDX`, `big` on the stack and `triple` in `RCX` and
+/// `R8`; Microsoft x64 passes `pair` and `vector` as integers and the others
+/// by pointer to copies; `x86` copies them all onto the stack.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_struct_mix(
+    weight: i32,
+    pair: Pair,
+    vector: Vec2,
+    mixed: Mixed,
+    big: Big,
+    triple: Triple,
+) -> i64 {
+    let big: i64 = big
+        .v
+        .iter()
+        .zip([19, 21, 23, 25, 27])
+        .map(|(value, factor)| value * factor)
+        .sum();
+    i64::from(weight)
+        + i64::from(pair.a) * 3
+        + i64::from(pair.b) * 5
+        + vector.x as i64 * 7
+        + vector.y as i64 * 11
+        + mixed.d as i64 * 13
+        + i64::from(mixed.i) * 17
+        + big
+        + i64::from(triple.a) * 29
+        + i64::from(triple.b) * 31
+        + i64::from(triple.c) * 37
+}
+
+/// Five integers take five SysV registers, so `triple`, which needs two,
+/// goes on the stack and `R9` stays unused.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_struct_spill(
+    a: i32,
+    b: i32,
+    c: i32,
+    d: i32,
+    e: i32,
+    triple: Triple,
+) -> i64 {
+    i64::from(a)
+        + i64::from(b) * 2
+        + i64::from(c) * 3
+        + i64::from(d) * 4
+        + i64::from(e) * 5
+        + i64::from(triple.a) * 100
+        + i64::from(triple.b) * 1000
+        + i64::from(triple.c) * 10_000
+}
+
+/// Returns an 8-byte struct: `RAX` on `x86_64`, `EDX:EAX` on `x86`.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_make_pair(a: i32, b: i32) -> Pair {
+    Pair { a, b: a * b }
+}
+
+/// Returns a 12-byte struct: `RAX` and `RDX` on SysV, through a hidden
+/// pointer on Windows.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_make_triple(a: i32, scale: i32) -> Triple {
+    Triple {
+        a,
+        b: a * scale,
+        c: a * scale * scale,
+    }
+}
+
+/// Returns a 40-byte struct through a hidden pointer everywhere.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_make_big(seed: i32) -> Big {
+    let mut v = [0i64; 5];
+    for (index, value) in (0i64..).zip(v.iter_mut()) {
+        *value = (i64::from(seed) + index) * 0x1_0000_0001;
+    }
+    Big { v }
+}
+
+/// Returns a 16-byte struct: `XMM0` and `RAX` on SysV, through a hidden
+/// pointer on Windows.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_make_mixed(d: f64, i: i32) -> Mixed {
+    Mixed {
+        d: d * 2.0,
+        i: i + 1,
+    }
+}
+
+/// Returns two floats: `XMM0` on SysV, `RAX` on Microsoft x64, `EDX:EAX` on
+/// `x86`.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_make_vec2(x: f32, y: f32) -> Vec2 {
+    Vec2 { x: y, y: x }
+}
+
+/// `stdcall` with a struct argument and a struct returned through a hidden
+/// pointer: the callee pops all of it.
+#[cfg(all(windows, target_arch = "x86"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "stdcall" fn fixture_stdcall_struct(triple: Triple, scale: i32) -> Big {
+    Big {
+        v: [
+            i64::from(triple.a),
+            i64::from(triple.b),
+            i64::from(triple.c),
+            i64::from(scale),
+            i64::from(triple.a) * i64::from(scale),
+        ],
+    }
+}
+
+unsafe extern "C" {
+    /// The C library's `sprintf`, the variadic function the tests call.
+    fn sprintf(buffer: *mut u8, format: *const u8, ...) -> i32;
+}
+
+/// Output buffer of the variadic `sprintf` calls, written only by them.
+struct Text(std::cell::UnsafeCell<[u8; 64]>);
+
+// SAFETY: the fixture itself never touches the buffer; only remote calls
+// write it, and the parent reads it outside a call.
+unsafe impl Sync for Text {}
+
+/// The `sprintf` output buffer.
+static TEXT: Text = Text(std::cell::UnsafeCell::new([0; 64]));
+
+/// The `sprintf` format: an `int`, a `double`, a string and a `double`.
+static FORMAT: [u8; 16] = *b"%d|%.3f|%s|%.2f\0";
+
+/// The string argument of the `sprintf` calls.
+static TAIL: [u8; 5] = *b"tail\0";
+
 /// Safe-point hits of the full-`x87`-stack spin loop.
 #[cfg(all(windows, target_arch = "x86"))]
 static X87_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -378,6 +566,28 @@ fn main() {
             address_of(fixture_fhalf as *const ()),
         );
     }
+    {
+        use std::fmt::Write as _;
+        let _ = write!(
+            ready,
+            " smix={:#x} sspill={:#x} spair={:#x} striple={:#x} sbig={:#x} smixed={:#x} svec2={:#x}",
+            address_of(fixture_struct_mix as *const ()),
+            address_of(fixture_struct_spill as *const ()),
+            address_of(fixture_make_pair as *const ()),
+            address_of(fixture_make_triple as *const ()),
+            address_of(fixture_make_big as *const ()),
+            address_of(fixture_make_mixed as *const ()),
+            address_of(fixture_make_vec2 as *const ()),
+        );
+        let _ = write!(
+            ready,
+            " sprintf={:#x} text={:#x} format={:#x} tail={:#x}",
+            address_of(sprintf as *const ()),
+            address_of(TEXT.0.get().cast_const().cast()),
+            address_of(FORMAT.as_ptr().cast()),
+            address_of(TAIL.as_ptr().cast()),
+        );
+    }
     #[cfg(target_os = "linux")]
     {
         use std::fmt::Write as _;
@@ -427,6 +637,11 @@ fn main() {
             address_of(fixture_x87_point as *const ()),
             address_of(fixture_x87_user as *const ()),
             address_of(fixture_x87_broken as *const ()),
+        );
+        let _ = write!(
+            ready,
+            " sstd={:#x}",
+            address_of(fixture_stdcall_struct as *const ()),
         );
     }
 

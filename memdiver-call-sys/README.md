@@ -19,6 +19,11 @@ injection workspace's `unsafe` lives in `memdiver-inject-sys`):
 * Declared argument and return types (`Signature`): 64-bit `x86` stack
   arguments, and `float`/`double` arguments and returns through the vector
   registers or the `x87` stack, depending on the convention.
+* Structs by value and variadic functions (`Prototype`, `StructLayout`,
+  `StructValue`): the SysV AMD64 eightbyte classification, the Microsoft x64
+  copies and hidden return pointer, and the `x86` stack copies, for every
+  backend; `check_prototype` checks a request against a `Convention` before
+  anything is attached.
 
 It deliberately contains no policy of its own beyond the mechanism invariants
 needed to execute a request safely (argument count, address classes, frame

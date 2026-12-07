@@ -612,6 +612,103 @@ fn an_f32_wider_than_32_bits_is_refused_before_the_call() {
     fixture.ping();
 }
 
+#[test]
+fn structs_are_passed_by_value_in_every_class() {
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+    common::structs::check_struct_arguments(&caller, &fixture.structs, &CallOptions::new());
+    fixture.ping();
+}
+
+#[test]
+fn structs_are_returned_in_registers_or_through_a_hidden_pointer() {
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+    common::structs::check_struct_returns(&caller, &fixture.structs, &CallOptions::new());
+    fixture.ping();
+}
+
+#[test]
+fn variadic_functions_receive_integers_doubles_and_pointers() {
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+    common::structs::check_variadic(&caller, &fixture.structs, &CallOptions::new());
+    fixture.ping();
+}
+
+#[test]
+fn unusable_struct_declarations_are_refused_before_the_call() {
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+    common::structs::check_struct_validation(&caller, &fixture.structs, &CallOptions::new());
+    fixture.ping();
+}
+
+#[cfg(all(windows, target_arch = "x86"))]
+#[test]
+fn x86_struct_calls_follow_each_convention() {
+    use common::structs::{big_bytes, triple_bytes, triple_layout, value};
+
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+    // stdcall: the callee pops the struct argument and the hidden pointer.
+    let options = CallOptions::new()
+        .with_abi(CallAbi::Stdcall)
+        .with_struct_arguments(&[(0, value(triple_layout(), &triple_bytes(2, 3, 4)))])
+        .with_struct_return(common::structs::big_layout());
+    let big = caller
+        .call_struct(Address::new(fixture.stdcall_struct), &[0, 10], &options)
+        .expect("stdcall struct");
+    assert_eq!(big, big_bytes([2, 3, 4, 10, 20]));
+
+    // What MSVC and MinGW place differently is refused before the call.
+    let fastcall = caller.call(
+        Address::new(fixture.fastcall),
+        &[0, 1],
+        &CallOptions::new()
+            .with_abi(CallAbi::Fastcall)
+            .with_struct_arguments(&[(0, value(triple_layout(), &triple_bytes(1, 2, 3)))]),
+    );
+    assert!(
+        matches!(fastcall, Err(Error::Unsupported { .. })),
+        "{fastcall:?}"
+    );
+    let thiscall = caller.call_struct(
+        Address::new(fixture.thiscall),
+        &[1, 2, 3],
+        &CallOptions::new()
+            .with_abi(CallAbi::Thiscall)
+            .with_struct_return(triple_layout()),
+    );
+    assert!(
+        matches!(thiscall, Err(Error::Unsupported { .. })),
+        "{thiscall:?}"
+    );
+    let single =
+        memdiver_call::StructLayout::new(4, 4, &[(0, memdiver_call::Scalar::F32)]).expect("layout");
+    let single = caller.call_struct(
+        Address::new(fixture.fhalf),
+        &[0],
+        &CallOptions::new().with_struct_return(single),
+    );
+    assert!(
+        matches!(single, Err(Error::Unsupported { .. })),
+        "{single:?}"
+    );
+    let variadic = caller.call(
+        Address::new(fixture.stdcall),
+        &[1, 2],
+        &CallOptions::new()
+            .with_abi(CallAbi::Stdcall)
+            .with_variadic(1),
+    );
+    assert!(
+        matches!(variadic, Err(Error::Unsupported { .. })),
+        "{variadic:?}"
+    );
+    fixture.ping();
+}
+
 #[cfg(all(windows, target_arch = "x86"))]
 #[test]
 fn x86_floating_point_arguments_follow_each_convention() {

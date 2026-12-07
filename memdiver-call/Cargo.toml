@@ -1,7 +1,7 @@
 [package]
 name = "memdiver-call"
 # Released on its own: the workspace version is that of the inject crates.
-version = "0.5.1"
+version = "0.5.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

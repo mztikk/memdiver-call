@@ -4,6 +4,9 @@
 //! read/execute, and executed by a new remote thread. The result/completion
 //! block lives in a **separate** writable allocation: `VirtualProtectEx` works
 //! on whole pages, so a block next to the stub would become read-only with it.
+//! The same data page holds the copies of struct arguments that the
+//! Microsoft x64 convention passes by pointer and the buffer a struct is
+//! returned through.
 
 use std::io;
 use std::mem::MaybeUninit;
@@ -23,11 +26,17 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::error::{CallOutcome, CallStatus, OsFailure, SysError};
+use crate::structs::{round_up, store_low};
 use crate::stub::{self, GeneratedStub};
-use crate::types::{Classes, Signature};
+use crate::types::{Classes, Prototype, Signature, StructBytes, struct_bytes};
+#[cfg(target_arch = "x86_64")]
+use crate::win64_args::Win64;
 #[cfg(target_arch = "x86")]
 use crate::x86_args::{self, X86Abi};
 use crate::{Abi, Failures, MAX_ARGUMENTS, inspect};
+
+/// Bytes of the result and completion block at the start of the data page.
+const RESULT_BLOCK: usize = 16;
 
 /// An execution handle that pins the target process.
 ///
@@ -125,6 +134,8 @@ pub fn call(
 /// `XMM0` as the result for a floating-point return. On `x86` floating-point
 /// arguments are stack slots, and the stub pops a floating-point return from
 /// `ST0`. A `float` result is returned in the low 32 bits.
+///
+/// This is [`call_prototype`] without structs.
 pub fn call_typed(
     execution: &Execution,
     process: &Process,
@@ -133,10 +144,70 @@ pub fn call_typed(
     abi: Abi,
     signature: &Signature<'_>,
 ) -> CallOutcome {
+    call_prototype(
+        execution,
+        process,
+        function,
+        args,
+        abi,
+        signature,
+        &Prototype::new(),
+        &mut [],
+    )
+}
+
+/// Calls a function in the target process with declared argument and return
+/// types, structs and a variadic parameter list.
+///
+/// Like [`call_typed`], and:
+///
+/// - A struct argument's slot holds 0 and its bytes come from `prototype`.
+///   On `x86` the stub copies it onto the stack. On `x86_64` a struct of 1,
+///   2, 4 or 8 bytes is passed as an integer and any other as the address of
+///   a copy in the call's data page.
+/// - A struct return is written into `result`, which must be exactly its
+///   size (and empty without one). A struct of 1, 2, 4 or 8 bytes comes back
+///   in `EDX:EAX` or `RAX`, any other through a buffer in the data page
+///   whose address is the hidden first argument. The outcome's value is then
+///   0.
+/// - On `x86`, what MSVC and MinGW place differently is refused: a struct
+///   argument to a `fastcall` function, a struct returned by a `thiscall` or
+///   `fastcall` function, and a returned struct that holds a single `float`
+///   or `double`; so is a variadic function that is not `cdecl`.
+#[allow(clippy::too_many_arguments)] // the 0.5 call shape plus the prototype and its result
+pub fn call_prototype(
+    execution: &Execution,
+    process: &Process,
+    function: u64,
+    args: &[u64],
+    abi: Abi,
+    signature: &Signature<'_>,
+    prototype: &Prototype<'_>,
+    result: &mut [u8],
+) -> CallOutcome {
     let mut state = RemoteState::new(execution.raw() as HANDLE, page_size());
-    let result = call_inner(&mut state, process, function, args, abi, signature);
+    let request = Request {
+        function,
+        args,
+        abi,
+        signature,
+        prototype,
+    };
+    let outcome = call_inner(&mut state, process, &request, result);
     let cleanup = state.cleanup();
-    CallOutcome { result, cleanup }
+    CallOutcome {
+        result: outcome,
+        cleanup,
+    }
+}
+
+/// One call request as the caller made it.
+struct Request<'a> {
+    function: u64,
+    args: &'a [u64],
+    abi: Abi,
+    signature: &'a Signature<'a>,
+    prototype: &'a Prototype<'a>,
 }
 
 /// Remote allocations and thread owned by one call.
@@ -374,11 +445,16 @@ impl Drop for RemoteState {
 fn call_inner(
     state: &mut RemoteState,
     process: &Process,
-    function: u64,
-    args: &[u64],
-    abi: Abi,
-    signature: &Signature<'_>,
+    request: &Request<'_>,
+    result: &mut [u8],
 ) -> Result<u64, SysError> {
+    let Request {
+        function,
+        args,
+        abi,
+        signature,
+        prototype,
+    } = *request;
     if args.len() > MAX_ARGUMENTS {
         return Err(SysError::InvalidArgument {
             index: MAX_ARGUMENTS,
@@ -400,17 +476,44 @@ fn call_inner(
             });
         }
     }
-    let classes = Classes::resolve(args.len(), signature)?;
+    let classes = Classes::resolve_prototype(args.len(), signature, prototype)?;
     classes.check_f32(args)?;
+    classes.check_struct_slots(args)?;
+    classes.check_result_buffer(args.len(), result.len())?;
+    let structs = struct_bytes(prototype.struct_arguments());
+    // Refuse what the convention cannot place before anything is allocated.
+    generate(0, function, 0, args, abi, &classes, &structs)?;
 
     let stub_address = state.allocate_near(function)?;
     state.stub = Some(stub_address);
     let result_address = state.allocate_any()?;
     state.result = Some(result_address);
 
-    let generated = generate(stub_address, function, result_address, args, abi, &classes)?;
+    let generated = generate(
+        stub_address,
+        function,
+        result_address,
+        args,
+        abi,
+        &classes,
+        &structs,
+    )?;
+    if generated.stub.bytes.len() > state.page || generated.data_end > state.page {
+        return Err(SysError::Unsupported {
+            operation: "remote call",
+            reason: "the generated stub or its data does not fit in one page",
+        });
+    }
+    if !generated.copies.is_empty() {
+        process
+            .write(
+                Address::new((result_address + RESULT_BLOCK) as u64),
+                &generated.copies,
+            )
+            .map_err(inspect("Process::write"))?;
+    }
     process
-        .write(Address::new(stub_address as u64), &generated.bytes)
+        .write(Address::new(stub_address as u64), &generated.stub.bytes)
         .map_err(inspect("Process::write"))?;
     state.make_executable(stub_address)?;
 
@@ -428,10 +531,44 @@ fn call_inner(
     if completed == 0 {
         return Err(SysError::CallFailed(CallStatus::NoCompletion));
     }
-    Ok(classes.mask_result(value))
+    match generated.returned {
+        Returned::Value => Ok(classes.mask_result(value)),
+        Returned::Registers => {
+            store_low(result, value);
+            Ok(0)
+        }
+        Returned::Memory(buffer) => {
+            read_bytes(process, buffer, result)?;
+            Ok(0)
+        }
+    }
+}
+
+/// Where the result of a generated call comes back.
+enum Returned {
+    /// The stored result is the call's value.
+    Value,
+    /// The stored result holds a struct returned in registers.
+    Registers,
+    /// A struct was returned through the buffer at this address.
+    Memory(usize),
+}
+
+/// A generated stub and what goes into the data page beside its result
+/// block.
+struct Generated {
+    stub: GeneratedStub,
+    /// The struct copies, written right after the result block.
+    copies: Vec<u8>,
+    /// The first data-page offset past the copies and the return buffer.
+    data_end: usize,
+    returned: Returned,
 }
 
 /// Builds the stub for the host architecture.
+///
+/// The data page holds, from its start, the 16-byte result block, the
+/// struct copies, then the struct return buffer, each 16-byte aligned.
 #[cfg(target_arch = "x86_64")]
 fn generate(
     stub_address: usize,
@@ -440,21 +577,41 @@ fn generate(
     args: &[u64],
     _abi: Abi,
     classes: &Classes,
-) -> Result<GeneratedStub, SysError> {
+    structs: &StructBytes<'_>,
+) -> Result<Generated, SysError> {
+    let mut placed = Win64::place(args, classes, structs);
+    let copies_at = result + RESULT_BLOCK;
+    let buffer = copies_at + placed.copy_len();
+    placed.bind(copies_at as u64, buffer as u64);
+    let mut copies = vec![0u8; placed.copy_len()];
+    placed.write_copies(structs, &mut copies);
     let vectors = stub::VectorUse {
-        arguments: classes.has_float(args.len()),
+        arguments: placed.vectors,
         result: classes.result().is_some(),
     };
-    Ok(stub::build_x64(
-        stub_address as u64,
-        function,
-        result as u64,
-        args,
-        vectors,
-    ))
+    let (returned, buffer_len) = match classes.struct_result() {
+        None => (Returned::Value, 0),
+        Some(shape) if placed.hidden => (Returned::Memory(buffer), round_up(shape.size, 16)),
+        Some(_) => (Returned::Registers, 0),
+    };
+    Ok(Generated {
+        stub: stub::build_x64(
+            stub_address as u64,
+            function,
+            result as u64,
+            placed.positions(),
+            vectors,
+        ),
+        copies,
+        data_end: RESULT_BLOCK + placed.copy_len() + buffer_len,
+        returned,
+    })
 }
 
 /// Builds the 32-bit stub for the host architecture.
+///
+/// The data page holds the 16-byte result block, then the struct return
+/// buffer.
 #[cfg(target_arch = "x86")]
 fn generate(
     stub_address: usize,
@@ -463,7 +620,8 @@ fn generate(
     args: &[u64],
     abi: Abi,
     classes: &Classes,
-) -> Result<GeneratedStub, SysError> {
+    structs: &StructBytes<'_>,
+) -> Result<Generated, SysError> {
     let function = u32::try_from(function).map_err(|_| SysError::InvalidAddress {
         address: function,
         reason: "the function address does not fit in a 32-bit target",
@@ -477,14 +635,33 @@ fn generate(
         reason: "the result address does not fit in a 32-bit target",
     })?;
 
-    let layout = x86_args::build_classes(X86Abi::from(abi), args, classes)?;
-    Ok(stub::build_x86(
-        stub_address,
-        function,
-        result_address,
-        &layout,
-        classes.result(),
-    ))
+    let mut layout = x86_args::build(X86Abi::from(abi), args, classes, structs)?;
+    let buffer = result + RESULT_BLOCK;
+    layout.set_hidden(result_address.wrapping_add(RESULT_BLOCK as u32));
+    let (returned, buffer_len) = match classes.struct_result() {
+        None => (Returned::Value, 0),
+        Some(shape) if layout.hidden => (Returned::Memory(buffer), round_up(shape.size, 16)),
+        Some(_) => (Returned::Registers, 0),
+    };
+    Ok(Generated {
+        stub: stub::build_x86(
+            stub_address,
+            function,
+            result_address,
+            &layout,
+            classes.result(),
+        ),
+        copies: Vec::new(),
+        data_end: RESULT_BLOCK + buffer_len,
+        returned,
+    })
+}
+
+/// Reads a struct returned through the buffer at `address`.
+fn read_bytes(process: &Process, address: usize, result: &mut [u8]) -> Result<(), SysError> {
+    process
+        .read(Address::new(address as u64), result)
+        .map_err(inspect("Process::read"))
 }
 
 /// Reads `{ result: u64, completed: u64 }` from the result allocation.

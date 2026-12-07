@@ -15,8 +15,19 @@ pub(crate) struct FrameLayout {
 
 /// Computes a call frame below `saved_esp` that holds a return address and
 /// `stack_arguments` 32-bit arguments.
+#[cfg(test)]
 pub(crate) fn layout(saved_esp: u64, stack_arguments: usize) -> Option<FrameLayout> {
-    let stack_bytes = u64::try_from(stack_arguments).ok()?.checked_mul(4)?;
+    layout_above(
+        saved_esp,
+        u64::try_from(stack_arguments).ok()?.checked_mul(4)?,
+    )
+}
+
+/// Computes a call frame below `saved_esp` that holds a return address and
+/// `stack_bytes` bytes above it: the stack arguments and anything else the
+/// call keeps in its frame. `frame + 4`, the first byte above the return
+/// address, is 16-byte aligned.
+pub(crate) fn layout_above(saved_esp: u64, stack_bytes: u64) -> Option<FrameLayout> {
     // Leave room for the return address and all arguments below the
     // interrupted stack pointer.
     let top = saved_esp.checked_sub(4)?.checked_sub(stack_bytes)?;
@@ -65,6 +76,16 @@ mod tests {
             let layout = layout(esp, 3).expect("frame");
             assert_eq!(layout.frame % 16, 12, "esp {esp:#x}");
             assert!(layout.end <= esp, "esp {esp:#x}");
+        }
+    }
+
+    #[test]
+    fn bytes_above_the_return_address_start_16_byte_aligned() {
+        for above in [0, 4, 12, 16, 100, 800] {
+            let layout = layout_above(0x0036_feb8, above).expect("frame");
+            assert_eq!((layout.frame + 4) % 16, 0);
+            assert_eq!(layout.end, layout.frame + 4 + above);
+            assert!(layout.end <= 0x0036_feb8);
         }
     }
 

@@ -26,6 +26,9 @@ use std::sync::{Arc, Mutex, Once, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "common/structs.rs"]
+mod structs;
+
 use memdiver::{Address, Process, ProcessAccess};
 use memdiver_call::{CallAbi, CallOptions, Error, Float, RemoteCaller, TargetKind};
 
@@ -141,6 +144,7 @@ struct WineFixture {
     tick: u64,
     fmix: u64,
     fhalf: u64,
+    structs: structs::StructAddresses,
 }
 
 impl WineFixture {
@@ -228,6 +232,7 @@ impl WineFixture {
             tick: number(&fields, "tick"),
             fmix: number(&fields, "fmix"),
             fhalf: number(&fields, "fhalf"),
+            structs: structs::StructAddresses::parse(|key| number(&fields, key)),
         }
     }
 
@@ -446,6 +451,22 @@ fn calls_with_a_safe_point_pass_registers_and_the_stack() {
             .expect("mix stack"),
         (5u64 << 40) + (6u64 << 41)
     );
+}
+
+#[test]
+fn structs_by_value_and_variadic_functions() {
+    let fixture = WineFixture::spawn(Mode::Spin);
+    let caller = fixture.open();
+    let options = fixture.options();
+    structs::check_struct_arguments(&caller, &fixture.structs, &options);
+    structs::check_struct_returns(&caller, &fixture.structs, &options);
+    structs::check_variadic(&caller, &fixture.structs, &options);
+    structs::check_struct_validation(&caller, &fixture.structs, &options);
+    // The target keeps running: a plain call still works afterwards.
+    let sum = caller
+        .call(Address::new(fixture.add), &[2, 3], &options)
+        .expect("add after the struct calls");
+    assert_eq!(sum, 5);
 }
 
 #[test]

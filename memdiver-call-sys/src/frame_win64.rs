@@ -23,9 +23,20 @@ pub(crate) struct FrameLayout {
 
 /// Computes the highest call frame below `saved_rsp` for `argument_count`
 /// arguments.
+#[cfg(test)]
 pub(crate) fn layout(saved_rsp: u64, argument_count: usize) -> Option<FrameLayout> {
     let stack_arguments = u64::try_from(argument_count.saturating_sub(REGISTER_ARGUMENTS)).ok()?;
-    let above = SHADOW_SPACE.checked_add(stack_arguments.checked_mul(8)?)?;
+    layout_above(
+        saved_rsp,
+        SHADOW_SPACE.checked_add(stack_arguments.checked_mul(8)?)?,
+    )
+}
+
+/// Computes the highest call frame below `saved_rsp` with `above` bytes
+/// above the return address: the shadow space, the stack arguments and
+/// anything else the call keeps in its frame. `frame + 8`, the first byte
+/// above the return address, is 16-byte aligned.
+pub(crate) fn layout_above(saved_rsp: u64, above: u64) -> Option<FrameLayout> {
     // Leave room for the return address, the shadow space and the stack
     // arguments below the interrupted stack pointer.
     let top = saved_rsp.checked_sub(8)?.checked_sub(above)?;
@@ -70,6 +81,16 @@ mod tests {
             assert!(layout.end <= rsp, "rsp {rsp:#x}");
             // Alignment costs at most 16 bytes on top of the 8-byte rounding.
             assert!(rsp - layout.end < 32, "rsp {rsp:#x}");
+        }
+    }
+
+    #[test]
+    fn bytes_above_the_return_address_start_16_byte_aligned() {
+        for above in [32, 56, 64, 400, 1000] {
+            let layout = layout_above(0x0014_fe40, above).expect("frame");
+            assert_eq!((layout.frame + 8) % 16, 0);
+            assert_eq!(layout.end, layout.frame + 8 + above);
+            assert!(layout.end <= 0x0014_fe40);
         }
     }
 
