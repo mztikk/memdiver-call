@@ -46,8 +46,11 @@ mod frame_win64;
 mod frame_x86;
 #[cfg(any(windows, test))]
 mod stub;
+mod types;
 #[cfg(any(target_arch = "x86", target_os = "linux", test))]
 mod x86_args;
+#[cfg(any(target_os = "linux", test))]
+mod x87;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -61,12 +64,13 @@ pub mod wine32;
 
 pub(crate) use error::inspect;
 pub use error::{CallOutcome, CallStatus, OsFailure, SysError};
+pub use types::{Float, Signature};
 
 #[cfg(target_os = "linux")]
 pub use linux::{Attached, attach};
 
 #[cfg(windows)]
-pub use windows::{Execution, call, open_execution};
+pub use windows::{Execution, call, call_typed, open_execution};
 
 /// The maximum number of `u64` argument slots a call may use.
 pub const MAX_ARGUMENTS: usize = 6;

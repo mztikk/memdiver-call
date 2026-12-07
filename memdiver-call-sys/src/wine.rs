@@ -29,6 +29,16 @@
 //! must lie inside a mapped 64-bit PE image, the `SizeOfImage` span of the
 //! nearest file-backed PE header at or below it, whose headers must name an
 //! `x86_64` PE32+ image.
+//!
+//! # Floating-point values
+//!
+//! A 32-bit target takes floating-point arguments as stack slots and returns
+//! `float` and `double` in `ST0`; a 64-bit target takes arguments 0-3 in the
+//! vector register of their position and returns in `XMM0`. The backend
+//! writes and reads those registers through the thread's floating-point
+//! register set: a copy of the saved set carries the call's vector arguments,
+//! or, for every 32-bit call, an emptied `x87` stack as the convention
+//! requires, and the saved set is written back afterwards on every path.
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -40,7 +50,9 @@ use crate::error::{CallOutcome, CallStatus, SysError};
 use crate::frame_win64;
 use crate::frame_x86;
 use crate::linux::{self, DebugState, FpState};
+use crate::types::{Classes, Float, Signature};
 use crate::x86_args::{self, X86Abi, X86Layout};
+use crate::x87;
 use crate::{Abi, Failures, MAX_ARGUMENTS};
 
 /// `CS` value while executing 32-bit compatibility-mode code.
@@ -110,9 +122,12 @@ pub struct CallSpec<'a> {
     /// Calling convention. A 64-bit target accepts only [`Abi::Auto`], the
     /// Microsoft x64 convention.
     pub abi: Abi,
-    /// Indices in `args` that are 64-bit and occupy two stack slots. Only a
-    /// 32-bit target accepts any.
-    pub wide_arguments: &'a [usize],
+    /// Declared argument and return types. Only a 32-bit target accepts
+    /// 64-bit integer declarations (two stack slots each). Floating-point
+    /// arguments are stack slots on a 32-bit target and the vector register
+    /// of their position (`XMM0`-`XMM3`) or a stack slot on a 64-bit one; a
+    /// floating-point result is read from `ST0` or `XMM0`.
+    pub signature: Signature<'a>,
     /// Optional safe-point instruction address in PE code.
     pub safe_point: Option<u64>,
     /// Bound on the safe-point wait, not on the call itself.
@@ -427,12 +442,29 @@ trait Convention {
     /// Loads the register arguments.
     fn load(registers: &mut libc::user_regs_struct, arguments: &Self::Arguments);
 
+    /// Returns the floating-point state the call starts with when it differs
+    /// from `saved`, the state the run restores afterwards.
+    fn call_fp(saved: &FpState, arguments: &Self::Arguments) -> Result<Option<FpState>, SysError>;
+
+    /// Returns the declared floating-point return type.
+    fn float_result(arguments: &Self::Arguments) -> Option<Float>;
+
+    /// Reads a floating-point result from the state at the return.
+    fn read_float(state: &FpState, float: Float) -> Result<u64, SysError>;
+
     /// Reads the integer result.
     fn result(registers: &libc::user_regs_struct) -> u64;
 }
 
 /// A 32-bit PE: every `x86` convention, 64-bit stack arguments.
 enum I386 {}
+
+/// Arguments for a 32-bit call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct I386Arguments {
+    layout: X86Layout,
+    result: Option<Float>,
+}
 
 impl Convention for I386 {
     const CS: u64 = CS_I386;
@@ -441,10 +473,11 @@ impl Convention for I386 {
     const SAFE_POINT_OUTSIDE: &'static str = "the safe point was hit outside 32-bit mode";
     const RETURN_OUTSIDE: &'static str = "the return breakpoint was hit outside 32-bit mode";
 
-    type Arguments = X86Layout;
+    type Arguments = I386Arguments;
 
-    fn arguments(spec: &CallSpec<'_>) -> Result<X86Layout, SysError> {
-        let layout = x86_args::build(X86Abi::from(spec.abi), spec.args, spec.wide_arguments)?;
+    fn arguments(spec: &CallSpec<'_>) -> Result<I386Arguments, SysError> {
+        let classes = Classes::resolve(spec.args.len(), &spec.signature)?;
+        let layout = x86_args::build_classes(X86Abi::from(spec.abi), spec.args, &classes)?;
         if spec.function > u64::from(u32::MAX) {
             return Err(SysError::InvalidAddress {
                 address: spec.function,
@@ -459,7 +492,10 @@ impl Convention for I386 {
                 reason: "the safe point does not fit in a 32-bit target",
             });
         }
-        Ok(layout)
+        Ok(I386Arguments {
+            layout,
+            result: spec.signature.float_return,
+        })
     }
 
     fn check_safe_point(_: &Process, _: &RegionMap, _: u64) -> Result<(), SysError> {
@@ -471,27 +507,52 @@ impl Convention for I386 {
         registers.cs == CS_I386
     }
 
-    fn frame(saved_sp: u64, arguments: &X86Layout) -> Option<Frame> {
-        let layout = frame_x86::layout(saved_sp, arguments.stack().len())?;
+    fn frame(saved_sp: u64, arguments: &I386Arguments) -> Option<Frame> {
+        let layout = frame_x86::layout(saved_sp, arguments.layout.stack().len())?;
         Some(Frame {
             frame: layout.frame,
             end: layout.end,
         })
     }
 
-    fn payload(return_address: u64, arguments: &X86Layout) -> Vec<u8> {
-        let mut payload = Vec::with_capacity(4 + 4 * arguments.stack().len());
+    fn payload(return_address: u64, arguments: &I386Arguments) -> Vec<u8> {
+        let stack = arguments.layout.stack();
+        let mut payload = Vec::with_capacity(4 + 4 * stack.len());
         payload.extend_from_slice(&(return_address as u32).to_le_bytes());
-        for argument in arguments.stack() {
+        for argument in stack {
             payload.extend_from_slice(&argument.to_le_bytes());
         }
         payload
     }
 
-    fn load(registers: &mut libc::user_regs_struct, arguments: &X86Layout) {
+    fn load(registers: &mut libc::user_regs_struct, arguments: &I386Arguments) {
         registers.rax = 0;
-        registers.rcx = arguments.ecx.map_or(0, u64::from);
-        registers.rdx = arguments.edx.map_or(0, u64::from);
+        registers.rcx = arguments.layout.ecx.map_or(0, u64::from);
+        registers.rdx = arguments.layout.edx.map_or(0, u64::from);
+    }
+
+    fn call_fp(saved: &FpState, _: &I386Arguments) -> Result<Option<FpState>, SysError> {
+        // The convention requires an empty x87 stack at every call. A safe
+        // point in the middle of an x87 expression leaves values on it,
+        // which an x87-heavy callee would overflow; and a floating-point
+        // result must be the one value the function pushes, so a stale
+        // value is never read back as the result. The run writes the saved
+        // stack back afterwards.
+        let mut state = saved.duplicate()?;
+        state.empty_x87_stack();
+        Ok(Some(state))
+    }
+
+    fn float_result(arguments: &I386Arguments) -> Option<Float> {
+        arguments.result
+    }
+
+    fn read_float(state: &FpState, float: Float) -> Result<u64, SysError> {
+        // `fstp` to memory would round the 80-bit value the same way.
+        state
+            .st0()
+            .map(|value| x87::to_bits(&value, float))
+            .ok_or(SysError::CallFailed(CallStatus::NoFloatResult))
     }
 
     fn result(registers: &libc::user_regs_struct) -> u64 {
@@ -507,6 +568,9 @@ enum Amd64 {}
 struct Amd64Arguments {
     values: [u64; MAX_ARGUMENTS],
     count: usize,
+    /// Any argument is floating-point: `XMM0`-`XMM3` are loaded too.
+    vectors: bool,
+    result: Option<Float>,
 }
 
 impl Convention for Amd64 {
@@ -530,12 +594,14 @@ impl Convention for Amd64 {
                 reason: "a 64-bit Wine target uses the Microsoft x64 convention (Auto) only",
             });
         }
-        if !spec.wide_arguments.is_empty() {
+        if !spec.signature.wide_arguments.is_empty() {
             return Err(SysError::Unsupported {
                 operation: "remote call",
                 reason: "64-bit argument declarations only apply to 32-bit targets",
             });
         }
+        let classes = Classes::resolve(spec.args.len(), &spec.signature)?;
+        classes.check_f32(spec.args)?;
         let mut values = [0u64; MAX_ARGUMENTS];
         for (slot, value) in values.iter_mut().zip(spec.args) {
             *slot = *value;
@@ -543,6 +609,8 @@ impl Convention for Amd64 {
         Ok(Amd64Arguments {
             values,
             count: spec.args.len(),
+            vectors: classes.has_float(spec.args.len()),
+            result: classes.result(),
         })
     }
 
@@ -599,6 +667,38 @@ impl Convention for Amd64 {
         registers.rdx = second;
         registers.r8 = third;
         registers.r9 = fourth;
+    }
+
+    fn call_fp(saved: &FpState, arguments: &Amd64Arguments) -> Result<Option<FpState>, SysError> {
+        // The convention reads argument `i` (`i` < 4) from `XMM<i>` when it
+        // is floating-point and from the general register otherwise, so the
+        // first four values go to both; the stack slots hold the bits as
+        // they are.
+        if !arguments.vectors {
+            return Ok(None);
+        }
+        let mut state = saved.duplicate()?;
+        for (index, value) in arguments
+            .values
+            .iter()
+            .take(frame_win64::REGISTER_ARGUMENTS)
+            .enumerate()
+        {
+            state.set_xmm_low(index, *value);
+        }
+        Ok(Some(state))
+    }
+
+    fn float_result(arguments: &Amd64Arguments) -> Option<Float> {
+        arguments.result
+    }
+
+    fn read_float(state: &FpState, float: Float) -> Result<u64, SysError> {
+        let value = state.xmm_low(0);
+        Ok(match float {
+            Float::F32 => value & u64::from(u32::MAX),
+            Float::F64 => value,
+        })
     }
 
     fn result(registers: &libc::user_regs_struct) -> u64 {
@@ -854,6 +954,17 @@ fn run<C: Convention>(
     // the trap flag must not single-step the callee.
     registers.eflags &= !(EFLAGS_DF | EFLAGS_TF);
     C::load(&mut registers, &arguments);
+    // The restore below and every failure path write `fp` back, so the
+    // call's own floating-point state never outlives the call.
+    match C::call_fp(&fp, &arguments) {
+        Ok(Some(state)) => {
+            if let Err(error) = linux::set_fp_state(tid, &state) {
+                return fail_state(tid, &base, &fp, &debug, error);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => return fail_state(tid, &base, &fp, &debug, error),
+    }
     if let Err(error) = linux::set_registers(tid, &registers) {
         return fail_state(tid, &base, &fp, &debug, error);
     }
@@ -881,7 +992,15 @@ fn run<C: Convention>(
         );
     }
 
-    let result = C::result(&hit);
+    let result = match C::float_result(&arguments) {
+        None => C::result(&hit),
+        Some(float) => {
+            match linux::get_fp_state(tid).and_then(|state| C::read_float(&state, float)) {
+                Ok(value) => value,
+                Err(error) => return fail_state(tid, &base, &fp, &debug, error),
+            }
+        }
+    };
     let cleanup = linux::restore_and_detach(tid, &base, Some(&fp), &debug, 0).err();
     CallOutcome {
         result: Ok(result),
@@ -1139,7 +1258,7 @@ mod tests {
             function: 0x1_4000_1000,
             args,
             abi: Abi::Auto,
-            wide_arguments: &[],
+            signature: Signature::default(),
             safe_point: None,
             timeout: Duration::from_secs(1),
         }
@@ -1269,7 +1388,7 @@ mod tests {
             Err(SysError::Unsupported { .. })
         ));
         let mut request = spec(&[1]);
-        request.wide_arguments = &[0];
+        request.signature.wide_arguments = &[0];
         assert!(matches!(
             Amd64::arguments(&request),
             Err(SysError::Unsupported { .. })
@@ -1319,6 +1438,96 @@ mod tests {
         assert_eq!(
             I386::payload(0x40_2000, &layout),
             0x40_2000u32.to_le_bytes()
+        );
+    }
+
+    #[test]
+    fn amd64_loads_vector_registers_only_for_floating_point_calls() {
+        let saved = FpState::zeroed_legacy();
+        let integers = Amd64::arguments(&spec(&[1, 2])).expect("arguments");
+        assert!(Amd64::call_fp(&saved, &integers).expect("state").is_none());
+        assert_eq!(Amd64::float_result(&integers), None);
+
+        let half = 0.5f64.to_bits();
+        let values = [half, 2, 3, 4, 5];
+        let mut request = spec(&values);
+        request.signature.float_arguments = &[(0, Float::F64), (4, Float::F64)];
+        request.signature.float_return = Some(Float::F32);
+        let arguments = Amd64::arguments(&request).expect("arguments");
+        let state = Amd64::call_fp(&saved, &arguments)
+            .expect("state")
+            .expect("vectors");
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|index| state.xmm_low(index)),
+            [half, 2, 3, 4, 0]
+        );
+        // The saved state is untouched; the run restores it afterwards.
+        assert_eq!(saved.xmm_low(0), 0);
+        // Argument 4 is a stack slot holding the bits as they are.
+        assert_eq!(&Amd64::payload(0, &arguments)[40..48], &5u64.to_le_bytes());
+        assert_eq!(Amd64::float_result(&arguments), Some(Float::F32));
+
+        let mut after = FpState::zeroed_legacy();
+        after.set_xmm_low(0, 0xDEAD_BEEF_3F80_0000);
+        assert_eq!(
+            Amd64::read_float(&after, Float::F32).ok(),
+            Some(0x3F80_0000)
+        );
+        assert_eq!(
+            Amd64::read_float(&after, Float::F64).ok(),
+            Some(0xDEAD_BEEF_3F80_0000)
+        );
+
+        let mut request = spec(&[1 << 32]);
+        request.signature.float_arguments = &[(0, Float::F32)];
+        assert!(matches!(
+            Amd64::arguments(&request),
+            Err(SysError::InvalidArgument { index: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn i386_reads_a_floating_point_result_from_st0_of_an_emptied_stack() {
+        let mut saved = FpState::zeroed_legacy();
+        saved.push_st0_for_tests([7; 10]);
+        let values = [u64::from(1.5f32.to_bits()), 2.0f64.to_bits()];
+        let mut request = spec(&values);
+        request.function = 0x40_1000;
+        request.signature.float_arguments = &[(0, Float::F32), (1, Float::F64)];
+        let integer_result = I386::arguments(&request).expect("arguments");
+        // Every 32-bit call starts on an empty x87 stack, whatever it returns.
+        let start = I386::call_fp(&saved, &integer_result)
+            .expect("state")
+            .expect("emptied stack");
+        assert_eq!(start.st0(), None);
+        assert_eq!(integer_result.layout.stack().len(), 3);
+
+        request.signature.float_return = Some(Float::F64);
+        let arguments = I386::arguments(&request).expect("arguments");
+        let start = I386::call_fp(&saved, &arguments)
+            .expect("state")
+            .expect("emptied stack");
+        assert_eq!(start.st0(), None);
+        assert!(saved.st0().is_some(), "the saved state is untouched");
+        assert!(matches!(
+            I386::read_float(&start, Float::F64),
+            Err(SysError::CallFailed(CallStatus::NoFloatResult))
+        ));
+
+        // 1.0 in the extended format: integer bit set, biased exponent 0x3FFF.
+        let mut one = [0u8; 10];
+        one[7] = 0x80;
+        one[8] = 0xFF;
+        one[9] = 0x3F;
+        let mut after = FpState::zeroed_legacy();
+        after.push_st0_for_tests(one);
+        assert_eq!(
+            I386::read_float(&after, Float::F64).ok(),
+            Some(1.0f64.to_bits())
+        );
+        assert_eq!(
+            I386::read_float(&after, Float::F32).ok(),
+            Some(u64::from(1.0f32.to_bits()))
         );
     }
 }

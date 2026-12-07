@@ -16,12 +16,27 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `detect`). A 64-bit target uses the Microsoft x64 frame and recognizes PE
   code by the mapped PE32+ image around the address, since Wine's Unix side
   runs in 64-bit mode too.
+- `Float` and `Signature`: declared argument and return types (64-bit
+  integers on `x86`, `float`/`double` arguments, a floating-point return),
+  taken by `call_typed` (Windows), `Attached::call_typed` (native Linux) and
+  `wine::CallSpec::signature`. The Windows stubs load `XMM0`-`XMM3` and store
+  `XMM0`, or pop `ST0` on `x86`; the ptrace backends write the `XMM`
+  registers through the floating-point register set and read `XMM0`, or read
+  `ST0` from a 32-bit Wine thread and round it to the declared type as `fstp`
+  would. The local thunks take the
+  same declarations (`with_float_arguments`, `with_float_return`).
+- `CallStatus::NoFloatResult`.
 - `Abi` derives `Hash`.
 
 ### Changed
 
 - `wine32` is now a wrapper over `wine` with its 0.5.0 interface, messages and
   behaviour unchanged, so `memdiver-call` 0.5.0 builds against this release.
+  `call` (Windows) and `Attached::call` (Linux) keep their 0.5.0 signatures
+  and delegate to the typed entry points.
+- A native Linux call sets `AL` to the number of vector registers used.
+- A 32-bit `wine` call starts on an empty `x87` stack; the saved stack is
+  written back afterwards.
 
 ## [0.5.0] - 2026-12-06
 

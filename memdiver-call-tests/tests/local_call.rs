@@ -6,10 +6,32 @@
 //! Wine.
 
 use memdiver_call::local::{LocalError, LocalFunction};
-use memdiver_call::{Address, CallAbi, Error};
+use memdiver_call::{Address, CallAbi, Error, Float};
 
 /// A value that only survives a call when every bit is passed through.
 const WIDE: u64 = 0x1122_3344_5566_7788;
+
+/// Arguments of `fmix(1.5, 2, 0.25, 3, 8.0, -0.5)` as slot bits.
+const FMIX_ARGUMENTS: [u64; 6] = [
+    0x3FF8_0000_0000_0000, // 1.5
+    2,
+    0x3E80_0000, // 0.25f32
+    3,
+    0x4020_0000_0000_0000, // 8.0
+    0xBF00_0000,           // -0.5f32
+];
+
+/// The floating-point declarations of `fmix`.
+const FMIX_FLOATS: [(usize, Float); 4] = [
+    (0, Float::F64),
+    (2, Float::F32),
+    (4, Float::F64),
+    (5, Float::F32),
+];
+
+/// What `fmix` returns for [`FMIX_ARGUMENTS`]. Each argument has its own
+/// weight, so a misplaced one changes the result.
+const FMIX_RESULT: f64 = 36.75;
 
 /// Returns the address of a function item.
 macro_rules! address {
@@ -39,6 +61,29 @@ fn refusals_convert_into_the_crate_error() {
     assert!(matches!(data, Err(LocalError::InvalidAddress { .. })));
 }
 
+#[test]
+fn the_float_constants_are_the_bits_they_name() {
+    assert_eq!(FMIX_ARGUMENTS[0], 1.5f64.to_bits());
+    assert_eq!(FMIX_ARGUMENTS[2], u64::from(0.25f32.to_bits()));
+    assert_eq!(FMIX_ARGUMENTS[4], 8.0f64.to_bits());
+    assert_eq!(FMIX_ARGUMENTS[5], u64::from((-0.5f32).to_bits()));
+}
+
+#[test]
+fn bad_float_declarations_are_refused_when_prepared() {
+    extern "C" fn nothing() {}
+    let function = LocalFunction::<2>::new(address!(nothing as extern "C" fn()), CallAbi::Auto)
+        .expect("prepare");
+    assert!(matches!(
+        function.with_float_arguments(&[(2, Float::F32)]),
+        Err(LocalError::InvalidArgument { index: 2, .. })
+    ));
+    assert!(matches!(
+        function.with_float_arguments(&[(1, Float::F32), (1, Float::F64)]),
+        Err(LocalError::InvalidArgument { index: 1, .. })
+    ));
+}
+
 #[cfg(target_arch = "x86_64")]
 mod x86_64 {
     use super::*;
@@ -64,6 +109,89 @@ mod x86_64 {
     extern "C" fn store(pointer: *mut u64, value: u64) {
         // SAFETY: the test passes the address of a live local `u64`.
         unsafe { pointer.write(value) };
+    }
+
+    extern "C" fn fmix(a: f64, b: u64, c: f32, d: u64, e: f64, f: f32) -> f64 {
+        a * 2.0 + b as f64 - f64::from(c) * 3.0 + d as f64 * 10.0 + e / 4.0 - f64::from(f)
+    }
+
+    extern "C" fn fhalf(value: f32) -> f32 {
+        value * 0.5
+    }
+
+    /// Six `double`s: SysV passes them in `XMM0`-`XMM5`, Microsoft x64 the
+    /// last two on the stack.
+    extern "C" fn doubles(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> f64 {
+        a + b * 10.0 + c * 100.0 + d * 1000.0 + e * 10_000.0 + f * 100_000.0
+    }
+
+    /// An `f32` result next to an integer argument.
+    extern "C" fn scale(value: u64, factor: f32) -> f32 {
+        value as f32 * factor
+    }
+
+    #[test]
+    fn floating_point_arguments_and_returns_use_the_vector_registers() -> Result<(), Error> {
+        let function = prepare!(
+            6,
+            fmix as extern "C" fn(f64, u64, f32, u64, f64, f32) -> f64,
+            CallAbi::Auto
+        )
+        .with_float_arguments(&FMIX_FLOATS)?
+        .with_float_return(Float::F64);
+        // SAFETY: the declarations match `fmix`.
+        let result = unsafe { function.call(FMIX_ARGUMENTS) }?;
+        assert_eq!(f64::from_bits(result), FMIX_RESULT);
+
+        let function = prepare!(1, fhalf as extern "C" fn(f32) -> f32, CallAbi::Auto)
+            .with_float_arguments(&[(0, Float::F32)])?
+            .with_float_return(Float::F32);
+        // SAFETY: the declarations match `fhalf`.
+        let result = unsafe { function.call([u64::from(5.0f32.to_bits())]) }?;
+        assert_eq!(result >> 32, 0, "an f32 result has only its low 32 bits");
+        assert_eq!(f32::from_bits(result as u32), 2.5);
+
+        let all = [
+            (0, Float::F64),
+            (1, Float::F64),
+            (2, Float::F64),
+            (3, Float::F64),
+            (4, Float::F64),
+            (5, Float::F64),
+        ];
+        let function = prepare!(
+            6,
+            doubles as extern "C" fn(f64, f64, f64, f64, f64, f64) -> f64,
+            CallAbi::Auto
+        )
+        .with_float_arguments(&all)?
+        .with_float_return(Float::F64);
+        let values = [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0].map(f64::to_bits);
+        // SAFETY: the declarations match `doubles`.
+        let result = unsafe { function.call(values) }?;
+        assert_eq!(f64::from_bits(result), 654_321.0);
+
+        let function = prepare!(2, scale as extern "C" fn(u64, f32) -> f32, CallAbi::Auto)
+            .with_float_arguments(&[(1, Float::F32)])?
+            .with_float_return(Float::F32);
+        // SAFETY: the declarations match `scale`.
+        let result = unsafe { function.call([3, u64::from(1.5f32.to_bits())]) }?;
+        assert_eq!(f32::from_bits(result as u32), 4.5);
+        Ok(())
+    }
+
+    #[test]
+    fn an_f32_wider_than_32_bits_is_refused_before_the_call() -> Result<(), Error> {
+        let function = prepare!(1, fhalf as extern "C" fn(f32) -> f32, CallAbi::Auto)
+            .with_float_arguments(&[(0, Float::F32)])?
+            .with_float_return(Float::F32);
+        // SAFETY: the call is refused before it is made.
+        let refused = unsafe { function.call([1 << 32]) };
+        assert!(matches!(
+            refused.map_err(Error::from),
+            Err(Error::InvalidArgument { index: 0, .. })
+        ));
+        Ok(())
     }
 
     #[test]
@@ -192,6 +320,30 @@ mod x86 {
             .wrapping_add(d)
     }
 
+    extern "cdecl" fn cdecl_fmix(a: f64, b: u32, c: f32, d: u32, e: f64, f: f32) -> f64 {
+        a * 2.0 + f64::from(b) - f64::from(c) * 3.0 + f64::from(d) * 10.0 + e / 4.0 - f64::from(f)
+    }
+
+    extern "cdecl" fn cdecl_fhalf(value: f32) -> f32 {
+        value * 0.5
+    }
+
+    /// `ECX` and `EDX` take `b` and `d`: `fastcall` skips floating-point
+    /// arguments when it assigns its registers.
+    extern "fastcall" fn fastcall_float(a: f32, b: u32, c: f64, d: u32) -> f64 {
+        f64::from(a) * 2.0 + f64::from(b) * 10.0 + c * 100.0 + f64::from(d) * 1000.0
+    }
+
+    extern "thiscall" fn thiscall_float(this: *mut Counter, factor: f32) -> f32 {
+        // SAFETY: the test passes a live `Counter`.
+        let counter = unsafe { &*this };
+        counter.value as f32 * factor
+    }
+
+    extern "stdcall" fn stdcall_float(a: f64, b: f32) -> f64 {
+        a - f64::from(b)
+    }
+
     #[test]
     fn cdecl_passes_six_arguments_and_returns_edx_eax() -> Result<(), Error> {
         let function = prepare!(
@@ -311,6 +463,111 @@ mod x86 {
             Err(Error::InvalidArgument { index: 1, .. })
         ));
         Ok(())
+    }
+
+    #[test]
+    fn floating_point_arguments_are_stack_slots_and_the_result_comes_from_st0() -> Result<(), Error>
+    {
+        let function = prepare!(
+            6,
+            cdecl_fmix as extern "cdecl" fn(f64, u32, f32, u32, f64, f32) -> f64,
+            CallAbi::Cdecl
+        )
+        .with_float_arguments(&FMIX_FLOATS)?
+        .with_float_return(Float::F64);
+        // SAFETY: the declarations match `cdecl_fmix`.
+        let result = unsafe { function.call(FMIX_ARGUMENTS) }?;
+        assert_eq!(f64::from_bits(result), FMIX_RESULT);
+
+        let function = prepare!(
+            4,
+            fastcall_float as extern "fastcall" fn(f32, u32, f64, u32) -> f64,
+            CallAbi::Fastcall
+        )
+        .with_float_arguments(&[(0, Float::F32), (2, Float::F64)])?
+        .with_float_return(Float::F64);
+        let arguments = [u64::from(0.5f32.to_bits()), 3, 0.25f64.to_bits(), 7];
+        // SAFETY: the declarations match `fastcall_float`.
+        let result = unsafe { function.call(arguments) }?;
+        assert_eq!(f64::from_bits(result), 7056.0);
+
+        let mut counter = Counter { value: 6 };
+        let function = prepare!(
+            2,
+            thiscall_float as extern "thiscall" fn(*mut Counter, f32) -> f32,
+            CallAbi::Thiscall
+        )
+        .with_float_arguments(&[(1, Float::F32)])?
+        .with_float_return(Float::F32);
+        let this = &raw mut counter as usize as u64;
+        // SAFETY: `this` is a live `Counter`; the declarations match.
+        let result = unsafe { function.call([this, u64::from(1.5f32.to_bits())]) }?;
+        assert_eq!(result >> 32, 0, "an f32 result has only its low 32 bits");
+        assert_eq!(f32::from_bits(result as u32), 9.0);
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_float_returns_keep_the_x87_stack_balanced() -> Result<(), Error> {
+        // A result left on the x87 stack would overflow it after eight calls
+        // and turn every later result into a NaN.
+        let function = prepare!(
+            2,
+            stdcall_float as extern "stdcall" fn(f64, f32) -> f64,
+            CallAbi::Stdcall
+        )
+        .with_float_arguments(&[(0, Float::F64), (1, Float::F32)])?
+        .with_float_return(Float::F64);
+        let halve = prepare!(
+            1,
+            cdecl_fhalf as extern "cdecl" fn(f32) -> f32,
+            CallAbi::Auto
+        )
+        .with_float_arguments(&[(0, Float::F32)])?
+        .with_float_return(Float::F32);
+        for round in 0..1_000u32 {
+            let value = f64::from(round) + 0.5;
+            // SAFETY: the declarations match `stdcall_float`.
+            let result = unsafe { function.call([value.to_bits(), u64::from(0.5f32.to_bits())]) }?;
+            assert_eq!(f64::from_bits(result), f64::from(round));
+            // SAFETY: the declarations match `cdecl_fhalf`.
+            let half = unsafe { halve.call([u64::from((round as f32).to_bits())]) }?;
+            assert_eq!(f32::from_bits(half as u32), round as f32 * 0.5);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn floating_point_register_arguments_are_refused() {
+        let function = prepare!(
+            2,
+            thiscall_float as extern "thiscall" fn(*mut Counter, f32) -> f32,
+            CallAbi::Thiscall
+        );
+        assert!(matches!(
+            function
+                .with_float_arguments(&[(0, Float::F32)])
+                .map_err(Error::from),
+            Err(Error::Unsupported { .. })
+        ));
+        // `fastcall` skips the floating-point argument 0, so the wide
+        // argument 2 would become the second register argument.
+        let function = prepare!(
+            4,
+            fastcall_float as extern "fastcall" fn(f32, u32, f64, u32) -> f64,
+            CallAbi::Fastcall
+        )
+        .with_wide_arguments(&[2])
+        .expect("a wide stack argument");
+        assert!(matches!(
+            function.with_float_arguments(&[(0, Float::F32)]),
+            Err(LocalError::Unsupported { .. })
+        ));
+        // Declared both ways.
+        assert!(matches!(
+            function.with_float_arguments(&[(2, Float::F64)]),
+            Err(LocalError::InvalidArgument { index: 2, .. })
+        ));
     }
 
     #[test]

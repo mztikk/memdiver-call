@@ -2,14 +2,17 @@
 //!
 //! [`LocalFunction`] calls a function at a raw address in the current
 //! process, on the calling thread, with the remote caller's argument model:
-//! up to six integer or pointer arguments in `u64` slots and the raw integer
-//! return value (`RAX` on `x86_64`, `EDX:EAX` on `x86`).
+//! up to six arguments in `u64` slots and the raw return value (`RAX` on
+//! `x86_64`, `EDX:EAX` on `x86`). Arguments are integers or pointers unless
+//! declared `float` or `double` with [`LocalFunction::with_float_arguments`];
+//! [`LocalFunction::with_float_return`] makes the result the bits of a
+//! floating-point return value (`XMM0` on `x86_64`, `ST0` on `x86`).
 //!
 //! | Host | Conventions |
 //! |------|-------------|
-//! | Windows `x86` | `cdecl` ([`CallAbi::Auto`]), `stdcall`, `thiscall`, `fastcall`; 64-bit stack arguments with [`LocalFunction::with_wide_arguments`] |
-//! | Windows `x86_64` | Microsoft x64 ([`CallAbi::Auto`]) |
-//! | Linux `x86_64` | SysV AMD64 ([`CallAbi::Auto`]) |
+//! | Windows `x86` | `cdecl` ([`CallAbi::Auto`]), `stdcall`, `thiscall`, `fastcall`; 64-bit stack arguments with [`LocalFunction::with_wide_arguments`]; floating-point arguments on the stack |
+//! | Windows `x86_64` | Microsoft x64 ([`CallAbi::Auto`]); arguments 0-3 in both their general and their vector register |
+//! | Linux `x86_64` | SysV AMD64 ([`CallAbi::Auto`]); floating-point arguments in `XMM0`-`XMM5` in order |
 //!
 //! Prepare a function once with [`LocalFunction::new`], which checks the
 //! argument count at compile time and the address and convention at run
@@ -42,6 +45,28 @@
 //! // SAFETY: `add` is a `cdecl`/platform-default function of two integers.
 //! let sum = unsafe { function.call([2, 3]) }?;
 //! assert_eq!(sum as usize, 5);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! A function with floating-point arguments or return value declares them:
+//!
+//! ```
+//! use memdiver_call::local::LocalFunction;
+//! use memdiver_call::{Address, CallAbi, Float};
+//!
+//! extern "C" fn scale(value: usize, factor: f32) -> f64 {
+//!     value as f64 * f64::from(factor)
+//! }
+//!
+//! # fn main() -> Result<(), memdiver_call::Error> {
+//! let address = Address::new(scale as extern "C" fn(usize, f32) -> f64 as usize as u64);
+//! let function = LocalFunction::<2>::new(address, CallAbi::Auto)?
+//!     .with_float_arguments(&[(1, Float::F32)])?
+//!     .with_float_return(Float::F64);
+//! // SAFETY: the declarations match `scale`.
+//! let raw = unsafe { function.call([4, u64::from(0.5f32.to_bits())]) }?;
+//! assert_eq!(f64::from_bits(raw), 2.0);
 //! # Ok(())
 //! # }
 //! ```

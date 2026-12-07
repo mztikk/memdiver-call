@@ -9,7 +9,22 @@
 #[cfg(any(target_arch = "x86_64", test))]
 use crate::MAX_ARGUMENTS;
 #[cfg(any(target_arch = "x86", test))]
+use crate::types::Float;
+#[cfg(any(target_arch = "x86", test))]
 use crate::x86_args::X86Layout;
+
+/// How a `x86_64` stub uses the vector registers.
+#[cfg(any(target_arch = "x86_64", test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct VectorUse {
+    /// Load `XMM0`-`XMM3` with arguments 0-3 as well. The Microsoft x64
+    /// convention reads a floating-point argument from the vector register
+    /// of its position and an integer one from the general register, so
+    /// loading both serves either.
+    pub(crate) arguments: bool,
+    /// Store `XMM0` instead of `RAX` as the result.
+    pub(crate) result: bool,
+}
 
 /// A generated stub and the encoding chosen for its call instruction.
 #[derive(Debug)]
@@ -33,8 +48,10 @@ pub(crate) struct GeneratedStub {
 /// mov r9,  arg3
 /// mov rax, arg4 ; mov [rsp+0x20], rax
 /// mov rax, arg5 ; mov [rsp+0x28], rax
+/// [movq xmm0, rcx ; movq xmm1, rdx ; movq xmm2, r8 ; movq xmm3, r9]
 /// xor eax, eax                 ; AL = 0 vector registers (variadic ABI)
 /// <call the function: E8 rel32 or mov r11, imm64; call r11>
+/// [movq rax, xmm0]             ; a floating-point result
 /// mov [result], rax
 /// mov rcx, result+8 ; mov qword [rcx], 1
 /// xor eax, eax
@@ -50,6 +67,7 @@ pub(crate) fn build_x64(
     function: u64,
     result: u64,
     args: &[u64],
+    vectors: VectorUse,
 ) -> GeneratedStub {
     debug_assert!(args.len() <= MAX_ARGUMENTS);
 
@@ -68,6 +86,12 @@ pub(crate) fn build_x64(
     bytes.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0x20]); // mov [rsp+0x20], rax
     mov_imm64(&mut bytes, 0x48, 0xB8, argument(args, 5)); // rax
     bytes.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, 0x28]); // mov [rsp+0x28], rax
+    if vectors.arguments {
+        bytes.extend_from_slice(&[0x66, 0x48, 0x0F, 0x6E, 0xC1]); // movq xmm0, rcx
+        bytes.extend_from_slice(&[0x66, 0x48, 0x0F, 0x6E, 0xCA]); // movq xmm1, rdx
+        bytes.extend_from_slice(&[0x66, 0x49, 0x0F, 0x6E, 0xD0]); // movq xmm2, r8
+        bytes.extend_from_slice(&[0x66, 0x49, 0x0F, 0x6E, 0xD9]); // movq xmm3, r9
+    }
 
     // AL holds the number of vector registers used for a variadic callee; a
     // non-variadic call does not care, and zero is the safe value. RAX is
@@ -93,6 +117,9 @@ pub(crate) fn build_x64(
         }
     }
 
+    if vectors.result {
+        bytes.extend_from_slice(&[0x66, 0x48, 0x0F, 0x7E, 0xC0]); // movq rax, xmm0
+    }
     // mov [result], rax — 64-bit absolute store.
     bytes.extend_from_slice(&[0x48, 0xA3]);
     bytes.extend_from_slice(&result.to_le_bytes());
@@ -120,7 +147,9 @@ pub(crate) fn build_x64(
 /// stack arguments into a reserved, 16-byte-aligned argument area, loads the
 /// register arguments for `thiscall`/`fastcall`, calls the function, stores
 /// `EDX:EAX` (the 64-bit integer return), sets the completion flag, and
-/// returns with `ret 4` because the thread start routine is `stdcall`.
+/// returns with `ret 4` because the thread start routine is `stdcall`. A
+/// floating-point result is popped from `ST0` with `fstp` and moved into
+/// `EDX:EAX` first, which also leaves the x87 stack empty.
 ///
 /// `result` must point to a zeroed 16-byte block in a writable remote
 /// allocation that is separate from the stub page.
@@ -130,6 +159,7 @@ pub(crate) fn build_x86(
     function: u32,
     result: u32,
     layout: &X86Layout,
+    float_result: Option<Float>,
 ) -> GeneratedStub {
     debug_assert!(layout.stack().len() <= 12);
 
@@ -174,6 +204,18 @@ pub(crate) fn build_x86(
             bytes.extend_from_slice(&function.to_le_bytes());
             bytes.extend_from_slice(&[0xFF, 0xD0]); // call eax
         }
+    }
+
+    match float_result {
+        // sub esp, 8 ; fstp qword [esp] ; pop eax ; pop edx
+        Some(Float::F64) => {
+            bytes.extend_from_slice(&[0x83, 0xEC, 0x08, 0xDD, 0x1C, 0x24, 0x58, 0x5A]);
+        }
+        // sub esp, 4 ; fstp dword [esp] ; pop eax ; xor edx, edx
+        Some(Float::F32) => {
+            bytes.extend_from_slice(&[0x83, 0xEC, 0x04, 0xD9, 0x1C, 0x24, 0x58, 0x31, 0xD2]);
+        }
+        None => {}
     }
 
     // mov [result], eax ; mov [result+4], edx
@@ -226,7 +268,13 @@ mod tests {
 
     #[test]
     fn x64_stub_is_byte_exact() {
-        let stub = build_x64(0x2000_0000, 0x2000_1000, 0x3000_0000, &[1, 2, 3, 4, 5, 6]);
+        let stub = build_x64(
+            0x2000_0000,
+            0x2000_1000,
+            0x3000_0000,
+            &[1, 2, 3, 4, 5, 6],
+            VectorUse::default(),
+        );
         let expected: &[u8] = &[
             // endbr64
             0xF3, 0x0F, 0x1E, 0xFA, //
@@ -263,7 +311,13 @@ mod tests {
 
     #[test]
     fn x64_uses_an_indirect_call_when_out_of_range() {
-        let stub = build_x64(0x2000_0000, 0x7FFF_0000_0000, 0x3000_0000, &[]);
+        let stub = build_x64(
+            0x2000_0000,
+            0x7FFF_0000_0000,
+            0x3000_0000,
+            &[],
+            VectorUse::default(),
+        );
         assert!(!stub.direct_call);
         let xor_offset = 78;
         assert_eq!(&stub.bytes[xor_offset..xor_offset + 2], &[0x31, 0xC0]);
@@ -281,7 +335,13 @@ mod tests {
 
     #[test]
     fn x64_missing_arguments_are_zero() {
-        let stub = build_x64(0x2000_0000, 0x2000_1000, 0x3000_0000, &[7]);
+        let stub = build_x64(
+            0x2000_0000,
+            0x2000_1000,
+            0x3000_0000,
+            &[7],
+            VectorUse::default(),
+        );
         // rdx is argument 2 and must be zero.
         assert_eq!(&stub.bytes[18..28], &[0x48, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0]);
         // r9 is argument 4 and must be zero.
@@ -290,7 +350,13 @@ mod tests {
 
     #[test]
     fn x64_result_addresses_are_patched() {
-        let stub = build_x64(0x2000_0000, 0x2000_1000, 0xDEAD_B000, &[]);
+        let stub = build_x64(
+            0x2000_0000,
+            0x2000_1000,
+            0xDEAD_B000,
+            &[],
+            VectorUse::default(),
+        );
         let bytes = &stub.bytes;
         let result_store = 4 + 4 + 40 + 30 + 5 + 2;
         assert_eq!(&bytes[result_store..result_store + 2], &[0x48, 0xA3]);
@@ -309,13 +375,13 @@ mod tests {
     use crate::x86_args::{self, X86Abi};
 
     fn x86_layout(abi: X86Abi, values: &[u64]) -> crate::x86_args::X86Layout {
-        x86_args::build(abi, values, &[]).expect("layout")
+        x86_args::build_classes(abi, values, &crate::types::Classes::default()).expect("layout")
     }
 
     #[test]
     fn x86_cdecl_six_arguments_is_byte_exact() {
         let layout = x86_layout(X86Abi::Cdecl, &[1, 2, 3, 4, 5, 6]);
-        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout);
+        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
         let expected: &[u8] = &[
             // endbr32
             0xF3, 0x0F, 0x1E, 0xFB, //
@@ -346,7 +412,7 @@ mod tests {
     #[test]
     fn x86_thiscall_puts_this_in_ecx() {
         let layout = x86_layout(X86Abi::Thiscall, &[0xAA, 1, 2]);
-        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout);
+        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
         let bytes = &stub.bytes;
         // Two stack arguments (1, 2), reservation of 16.
         assert_eq!(&bytes[10..13], &[0x83, 0xEC, 0x10]);
@@ -361,7 +427,7 @@ mod tests {
     #[test]
     fn x86_fastcall_puts_two_arguments_in_registers() {
         let layout = x86_layout(X86Abi::Fastcall, &[0x11, 0x22, 0x33]);
-        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout);
+        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
         let bytes = &stub.bytes;
         assert_eq!(&bytes[10..13], &[0x83, 0xEC, 0x10]);
         // Only argument 3 is on the stack.
@@ -373,9 +439,13 @@ mod tests {
 
     #[test]
     fn x86_wide_argument_uses_two_stack_slots() {
-        let layout = x86_args::build(X86Abi::Cdecl, &[0x1_0000_0003, 0x2], &[0]).expect("layout");
+        let classes = crate::types::Classes::default()
+            .with_wide(2, &[0])
+            .expect("declared");
+        let layout = x86_args::build_classes(X86Abi::Cdecl, &[0x1_0000_0003, 0x2], &classes)
+            .expect("layout");
         assert_eq!(layout.stack(), [3, 1, 2]);
-        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout);
+        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
         let bytes = &stub.bytes;
         assert_eq!(&bytes[10..13], &[0x83, 0xEC, 0x10]);
         assert_eq!(&bytes[13..17], &[0xC7, 0x44, 0x24, 0x00]);
@@ -389,7 +459,7 @@ mod tests {
     #[test]
     fn x86_stdcall_uses_the_stack_like_cdecl() {
         let layout = x86_layout(X86Abi::Stdcall, &[7, 8]);
-        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout);
+        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
         let bytes = &stub.bytes;
         assert_eq!(&bytes[10..13], &[0x83, 0xEC, 0x10]);
         assert_eq!(&bytes[13..21], &[0xC7, 0x44, 0x24, 0x00, 7, 0, 0, 0]);
@@ -401,7 +471,7 @@ mod tests {
     #[test]
     fn x86_no_stack_arguments_skips_reservation() {
         let layout = x86_layout(X86Abi::Cdecl, &[]);
-        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout);
+        let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
         assert_eq!(
             &stub.bytes[..13],
             &[
@@ -413,10 +483,82 @@ mod tests {
     #[test]
     fn x86_uses_an_indirect_call_when_out_of_range() {
         let layout = x86_layout(X86Abi::Cdecl, &[1]);
-        let stub = build_x86(0x0040_0000, 0xF000_0000, 0x0050_0000, &layout);
+        let stub = build_x86(0x0040_0000, 0xF000_0000, 0x0050_0000, &layout, None);
         assert!(!stub.direct_call);
         // 10-byte prefix, 3-byte reservation, 8-byte argument store.
         let call = &stub.bytes[21..];
         assert_eq!(&call[..7], &[0xB8, 0x00, 0x00, 0x00, 0xF0, 0xFF, 0xD0]);
+    }
+
+    #[test]
+    fn x64_vector_arguments_and_result_are_moved_through_xmm() {
+        let plain = build_x64(
+            0x2000_0000,
+            0x2000_1000,
+            0x3000_0000,
+            &[1, 2],
+            VectorUse::default(),
+        );
+        let vectors = build_x64(
+            0x2000_0000,
+            0x2000_1000,
+            0x3000_0000,
+            &[1, 2],
+            VectorUse {
+                arguments: true,
+                result: true,
+            },
+        );
+        let loads: &[u8] = &[
+            0x66, 0x48, 0x0F, 0x6E, 0xC1, // movq xmm0, rcx
+            0x66, 0x48, 0x0F, 0x6E, 0xCA, // movq xmm1, rdx
+            0x66, 0x49, 0x0F, 0x6E, 0xD0, // movq xmm2, r8
+            0x66, 0x49, 0x0F, 0x6E, 0xD9, // movq xmm3, r9
+        ];
+        // The loads follow the six argument moves (78 bytes) and precede the
+        // AL clear and the call.
+        assert_eq!(&vectors.bytes[78..98], loads);
+        assert_eq!(&vectors.bytes[98..100], &[0x31, 0xC0]);
+        assert_eq!(vectors.bytes[100], 0xE8);
+        // movq rax, xmm0 sits between the call and the result store.
+        assert_eq!(&vectors.bytes[105..110], &[0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+        assert_eq!(&vectors.bytes[110..112], &[0x48, 0xA3]);
+        assert_eq!(vectors.bytes.len(), plain.bytes.len() + 25);
+        // The call displacement accounts for the longer prologue.
+        let rel = i32::from_le_bytes(vectors.bytes[101..105].try_into().expect("rel32"));
+        assert_eq!(0x2000_0000 + 105 + i64::from(rel), 0x2000_1000);
+    }
+
+    #[test]
+    fn x86_floating_point_results_are_popped_from_st0() {
+        let layout = x86_layout(X86Abi::Cdecl, &[]);
+        let plain = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout, None);
+        let double = build_x86(
+            0x0040_0000,
+            0x0040_1000,
+            0x0050_0000,
+            &layout,
+            Some(Float::F64),
+        );
+        let single = build_x86(
+            0x0040_0000,
+            0x0040_1000,
+            0x0050_0000,
+            &layout,
+            Some(Float::F32),
+        );
+        // 10-byte prologue, then the 5-byte call.
+        assert_eq!(
+            &double.bytes[15..23],
+            &[0x83, 0xEC, 0x08, 0xDD, 0x1C, 0x24, 0x58, 0x5A]
+        );
+        assert_eq!(
+            &single.bytes[15..24],
+            &[0x83, 0xEC, 0x04, 0xD9, 0x1C, 0x24, 0x58, 0x31, 0xD2]
+        );
+        assert_eq!(double.bytes[23], 0xA3);
+        assert_eq!(single.bytes[24], 0xA3);
+        assert_eq!(double.bytes.len(), plain.bytes.len() + 8);
+        assert_eq!(single.bytes.len(), plain.bytes.len() + 9);
     }
 }

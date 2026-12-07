@@ -22,12 +22,33 @@ All notable changes to `memdiver-call` are documented here. The format follows
   shadow space, arguments five and six on the stack, `RAX` result). A safe
   point, and a stop used without one, must lie inside a mapped 64-bit PE
   image; anything else is refused before the thread is redirected.
+- `float` and `double` arguments and return values on every target:
+  `CallOptions::with_float_arguments` / `with_float_return` (with the
+  `float_arguments` / `float_return` getters), `LocalFunction::
+  with_float_arguments` / `with_float_return`, and the `Float` type. Values
+  travel as their IEEE 754 bits in the `u64` slots; an `f32` result comes back
+  in the low 32 bits. `x86` places floating-point arguments on the stack and
+  reads the result from `ST0`; Microsoft x64 loads arguments 0-3 into both
+  the general and the vector register of their position; SysV AMD64 assigns
+  integer and vector registers separately with `AL` set to the vector count.
+  An `f32` value wider than 32 bits, a floating-point `thiscall` `this`, and an
+  index declared both 64-bit and floating-point are refused before the call.
+- `CallStatus::NoFloatResult`: a 32-bit Wine call declared a floating-point
+  return, but the function left no value in `ST0`.
 - `TargetKind::is_wine` and `From<CallAbi>` for `memdiver_call_sys::Abi`.
 
 ### Changed
 
 - `open_wine` / `new_wine` keep their 0.5.0 contract (32-bit targets only);
   a 64-bit PE is now refused with a pointer to `open_wine64`.
+- A wide `thiscall` `this` or `fastcall` register argument on a 32-bit target
+  is now refused during validation, before the per-call attach or remote
+  thread, instead of by the mechanism after it.
+- A native Linux call sets `AL` to the number of vector registers used (0
+  without floating-point arguments), as a variadic SysV callee requires.
+- A 32-bit Wine call starts on an empty `x87` stack, as the convention
+  requires, even when the safe point is in the middle of an `x87`
+  computation; the thread's own `x87` stack is restored afterwards.
 - Requires `memdiver-call-sys` 0.5.1.
 
 ## [0.5.0] - 2026-12-06

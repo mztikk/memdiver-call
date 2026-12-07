@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use memdiver::Process;
 
-use crate::Abi;
 use crate::error::{CallOutcome, SysError};
 use crate::wine::{self, WineBitness};
+use crate::{Abi, Signature};
 
 /// A detected 32-bit Windows PE loaded into a Wine process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +68,10 @@ impl Attached {
             function: spec.function,
             args: spec.args,
             abi: spec.abi,
-            wide_arguments: spec.wide_arguments,
+            signature: Signature {
+                wide_arguments: spec.wide_arguments,
+                ..Signature::default()
+            },
             safe_point: spec.safe_point,
             timeout: spec.timeout,
         };

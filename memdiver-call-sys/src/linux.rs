@@ -21,6 +21,8 @@ use memdiver::{Address, Process, RegionMap};
 
 use crate::error::{CallOutcome, CallStatus, OsFailure, SysError};
 use crate::frame::{self, STACK_HEADROOM};
+use crate::types::{Classes, Signature};
+use crate::x87::Extended;
 use crate::{Failures, MAX_ARGUMENTS, debug, inspect};
 
 /// `PTRACE_GETREGSET`/`PTRACE_SETREGSET` identifier for the extended xstate.
@@ -87,6 +89,29 @@ const XSTATE_ALIGN: usize = 64;
 /// Size of the legacy x87/SSE register set (`NT_PRFPREG`).
 const FPREGSET_SIZE: usize = std::mem::size_of::<libc::user_fpregs_struct>();
 
+/// Offset of the `x87` status word in the `FXSAVE` area that starts both
+/// floating-point register sets.
+const FXSAVE_FSW: usize = 2;
+
+/// Offset of the abridged `x87` tag word: bit `i` set means physical register
+/// `i` holds a value.
+const FXSAVE_FTW: usize = 4;
+
+/// Offset of `ST0`, in stack order, 16 bytes per register.
+const FXSAVE_ST0: usize = 32;
+
+/// Offset of `XMM0`, 16 bytes per register.
+const FXSAVE_XMM: usize = 160;
+
+/// Offset of `XSTATE_BV` in the `XSAVE` header that follows the `FXSAVE`
+/// area.
+const XSAVE_XSTATE_BV: usize = 512;
+
+/// `XSTATE_BV` bit of the SSE component (`XMM0`-`XMM15` and `MXCSR`). With
+/// the bit clear the kernel loads the component's initial state and ignores
+/// the bytes in the buffer.
+const XSTATE_SSE: u64 = 1 << 1;
+
 /// Byte offset of `u_debugreg[0]` in `struct user`.
 const DEBUG_REGISTER_BASE: usize = std::mem::offset_of!(libc::user, u_debugreg);
 
@@ -115,8 +140,30 @@ impl Attached {
     ///
     /// The result and any cleanup failure are returned separately; see
     /// [`CallOutcome`].
-    pub fn call(mut self, process: &Process, function: u64, args: &[u64]) -> CallOutcome {
-        let outcome = run(&mut self, process, function, args);
+    ///
+    /// This is [`Attached::call_typed`] with every argument an integer.
+    pub fn call(self, process: &Process, function: u64, args: &[u64]) -> CallOutcome {
+        self.call_typed(process, function, args, &Signature::default())
+    }
+
+    /// Runs the call with declared argument and return types, restores the
+    /// saved state, and detaches.
+    ///
+    /// The SysV AMD64 convention passes integer arguments in `RDI`, `RSI`,
+    /// `RDX`, `RCX`, `R8`, `R9` and floating-point arguments in `XMM0` and
+    /// on, each kind in its own order; `AL` holds the number of vector
+    /// registers used, as a variadic callee needs. A floating-point return is
+    /// read from `XMM0`, a `float` in the low 32 bits. Up to six arguments
+    /// are accepted when any is floating-point; 64-bit declarations are
+    /// refused because every argument is already 64-bit.
+    pub fn call_typed(
+        mut self,
+        process: &Process,
+        function: u64,
+        args: &[u64],
+        signature: &Signature<'_>,
+    ) -> CallOutcome {
+        let outcome = run(&mut self, process, function, args, signature);
         self.armed = false;
         outcome
     }
@@ -225,6 +272,109 @@ pub(crate) struct FpState {
     regset: u32,
 }
 
+impl FpState {
+    /// A zeroed legacy register set, for unit tests of the accessors.
+    #[cfg(test)]
+    pub(crate) fn zeroed_legacy() -> Self {
+        Self {
+            buffer: AlignedBuf::new(FPREGSET_SIZE).expect("buffer"),
+            len: FPREGSET_SIZE,
+            regset: NT_PRFPREG,
+        }
+    }
+
+    /// Places `value` in `ST0` with `TOP` 7 and its tag set, as one push onto
+    /// an empty stack leaves it, for unit tests.
+    #[cfg(test)]
+    pub(crate) fn push_st0_for_tests(&mut self, value: Extended) {
+        let bytes = self.bytes_mut();
+        bytes[FXSAVE_FSW..FXSAVE_FSW + 2].copy_from_slice(&(7u16 << 11).to_le_bytes());
+        bytes[FXSAVE_FTW] = 1 << 7;
+        bytes[FXSAVE_ST0..FXSAVE_ST0 + 10].copy_from_slice(&value);
+    }
+
+    /// The register set as bytes.
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: `buffer` was allocated zeroed with exactly `len` bytes and
+        // lives as long as `self`; the shared borrow of `self` excludes a
+        // concurrent mutable view.
+        unsafe { std::slice::from_raw_parts(self.buffer.as_ptr(), self.len) }
+    }
+
+    /// The register set as mutable bytes.
+    fn bytes_mut(&mut self) -> &mut [u8] {
+        // SAFETY: as in `bytes`; the exclusive borrow of `self` makes this
+        // the only view of the buffer.
+        unsafe { std::slice::from_raw_parts_mut(self.buffer.as_mut_ptr(), self.len) }
+    }
+
+    /// Returns an independent copy, to modify for a call while the original
+    /// stays saved for the restore.
+    pub(crate) fn duplicate(&self) -> Result<Self, SysError> {
+        let mut copy = Self {
+            buffer: AlignedBuf::new(self.len)?,
+            len: self.len,
+            regset: self.regset,
+        };
+        copy.bytes_mut().copy_from_slice(self.bytes());
+        Ok(copy)
+    }
+
+    /// Returns the low 64 bits of `XMM<index>`.
+    pub(crate) fn xmm_low(&self, index: usize) -> u64 {
+        let start = FXSAVE_XMM + 16 * index;
+        self.bytes()
+            .get(start..start + 8)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(0, u64::from_le_bytes)
+    }
+
+    /// Sets `XMM<index>` to `value` with the upper 64 bits zero, and marks
+    /// the SSE component in use so that the kernel loads it.
+    pub(crate) fn set_xmm_low(&mut self, index: usize, value: u64) {
+        let start = FXSAVE_XMM + 16 * index;
+        if let Some(register) = self.bytes_mut().get_mut(start..start + 16) {
+            let (low, high) = register.split_at_mut(8);
+            low.copy_from_slice(&value.to_le_bytes());
+            high.fill(0);
+        }
+        if self.regset == NT_X86_XSTATE
+            && let Some(header) = self
+                .bytes_mut()
+                .get_mut(XSAVE_XSTATE_BV..XSAVE_XSTATE_BV + 8)
+        {
+            let mut bits = [0u8; 8];
+            bits.copy_from_slice(header);
+            let in_use = u64::from_le_bytes(bits) | XSTATE_SSE;
+            header.copy_from_slice(&in_use.to_le_bytes());
+        }
+    }
+
+    /// Marks every `x87` register empty, as the 32-bit Windows convention
+    /// requires at a call, so that a value in `ST0` afterwards is the
+    /// function's result.
+    ///
+    /// With the `x87` component in its initial state the stack is already
+    /// empty and the kernel ignores the tag byte.
+    pub(crate) fn empty_x87_stack(&mut self) {
+        if let Some(tags) = self.bytes_mut().get_mut(FXSAVE_FTW) {
+            *tags = 0;
+        }
+    }
+
+    /// Returns `ST0` when the top of the `x87` stack holds a value.
+    pub(crate) fn st0(&self) -> Option<Extended> {
+        let bytes = self.bytes();
+        let status = u16::from_le_bytes([*bytes.get(FXSAVE_FSW)?, *bytes.get(FXSAVE_FSW + 1)?]);
+        let top = (status >> 11) & 0x7;
+        let tags = *bytes.get(FXSAVE_FTW)?;
+        if (tags >> top) & 1 == 0 {
+            return None;
+        }
+        bytes.get(FXSAVE_ST0..FXSAVE_ST0 + 10)?.try_into().ok()
+    }
+}
+
 /// A 64-byte-aligned, zeroed buffer for the `XSAVE` area.
 struct AlignedBuf {
     pointer: std::ptr::NonNull<u8>,
@@ -271,9 +421,45 @@ fn allocation_error(reason: &'static str) -> SysError {
     }
 }
 
+/// Resolves the declared types of a native SysV AMD64 call.
+fn native_classes(args: &[u64], signature: &Signature<'_>) -> Result<Classes, SysError> {
+    if !signature.wide_arguments.is_empty() {
+        return Err(SysError::Unsupported {
+            operation: "remote call",
+            reason: "64-bit argument declarations only apply to 32-bit targets",
+        });
+    }
+    let classes = Classes::resolve(args.len(), signature)?;
+    if !signature.float_arguments.is_empty() && args.len() > MAX_ARGUMENTS {
+        // Floating-point arguments free integer registers, so the seventh
+        // argument would not go on the stack where the frame puts it.
+        return Err(SysError::InvalidArgument {
+            index: MAX_ARGUMENTS,
+            reason: "at most six arguments are supported with floating-point arguments",
+        });
+    }
+    classes.check_f32(args)?;
+    Ok(classes)
+}
+
 /// Runs a call on a stopped thread and always attempts restore and detach.
-fn run(attached: &mut Attached, process: &Process, function: u64, args: &[u64]) -> CallOutcome {
+fn run(
+    attached: &mut Attached,
+    process: &Process,
+    function: u64,
+    args: &[u64],
+    signature: &Signature<'_>,
+) -> CallOutcome {
     let tid = attached.tid;
+    let classes = match native_classes(args, signature) {
+        Ok(classes) => classes,
+        Err(error) => {
+            return CallOutcome {
+                result: Err(error),
+                cleanup: detach(tid).err(),
+            };
+        }
+    };
     let saved_registers = match get_registers(tid) {
         Ok(registers) => registers,
         Err(error) => {
@@ -303,7 +489,19 @@ fn run(attached: &mut Attached, process: &Process, function: u64, args: &[u64]) 
     };
     attached.debug = Some(saved_debug);
 
-    let result = execute(tid, process, function, args, &saved_registers, &saved_debug);
+    let call = Call {
+        function,
+        args,
+        classes: &classes,
+    };
+    let result = execute(
+        tid,
+        process,
+        &call,
+        &saved_registers,
+        &saved_fp,
+        &saved_debug,
+    );
     let deliver = deliver_on_detach(&result);
     let cleanup = restore_and_detach(
         tid,
@@ -316,15 +514,27 @@ fn run(attached: &mut Attached, process: &Process, function: u64, args: &[u64]) 
     CallOutcome { result, cleanup }
 }
 
+/// One native call request with its resolved types.
+struct Call<'a> {
+    function: u64,
+    args: &'a [u64],
+    classes: &'a Classes,
+}
+
 /// Performs the redirection, resume, breakpoint wait, and result read.
 fn execute(
     tid: libc::pid_t,
     process: &Process,
-    function: u64,
-    args: &[u64],
+    call: &Call<'_>,
     saved: &libc::user_regs_struct,
+    saved_fp: &FpState,
     saved_debug: &DebugState,
 ) -> Result<u64, SysError> {
+    let Call {
+        function,
+        args,
+        classes,
+    } = *call;
     // One region snapshot serves every address check in this call.
     let regions = process
         .region_map()
@@ -387,16 +597,23 @@ fn execute(
     // The ABI requires the direction flag to be clear at function entry, and
     // the trap flag must not single-step the callee.
     registers.eflags &= !(EFLAGS_DF | EFLAGS_TF);
-    for (index, argument) in args.iter().take(MAX_ARGUMENTS).enumerate() {
-        match index {
-            0 => registers.rdi = *argument,
-            1 => registers.rsi = *argument,
-            2 => registers.rdx = *argument,
-            3 => registers.rcx = *argument,
-            4 => registers.r8 = *argument,
-            5 => registers.r9 = *argument,
-            _ => {}
+    let split = classes.sysv(args);
+    let [rdi, rsi, rdx, rcx, r8, r9] = split.integers;
+    registers.rdi = rdi;
+    registers.rsi = rsi;
+    registers.rdx = rdx;
+    registers.rcx = rcx;
+    registers.r8 = r8;
+    registers.r9 = r9;
+    // AL bounds the vector registers a variadic callee saves.
+    registers.rax = split.vectors as u64;
+    if split.vectors > 0 {
+        // The run restores `saved_fp` afterwards, on every path.
+        let mut fp = saved_fp.duplicate()?;
+        for (index, value) in split.xmm.iter().take(split.vectors).enumerate() {
+            fp.set_xmm_low(index, *value);
         }
+        set_fp_state(tid, &fp)?;
     }
     set_registers(tid, &registers)?;
 
@@ -405,7 +622,10 @@ fn execute(
     // the frame; that is how it is told apart from the callee executing the
     // interrupted instruction itself.
     wait_for_breakpoint(tid, saved.rip, slot, layout.frame)?;
-    Ok(get_registers(tid)?.rax)
+    match classes.result() {
+        None => Ok(get_registers(tid)?.rax),
+        Some(_) => Ok(classes.mask_result(get_fp_state(tid)?.xmm_low(0))),
+    }
 }
 
 /// Waits for the initial `PTRACE_INTERRUPT` stop.
@@ -1133,6 +1353,100 @@ mod tests {
         unsafe {
             assert_eq!(*buffer.as_mut_ptr(), 0);
         }
+    }
+
+    fn fp_state(regset: u32, len: usize) -> FpState {
+        FpState {
+            buffer: AlignedBuf::new(len).expect("buffer"),
+            len,
+            regset,
+        }
+    }
+
+    #[test]
+    fn the_test_push_is_what_st0_reads() {
+        let mut state = FpState::zeroed_legacy();
+        assert_eq!(state.st0(), None);
+        state.push_st0_for_tests([9; 10]);
+        assert_eq!(state.st0(), Some([9; 10]));
+    }
+
+    #[test]
+    fn xmm_registers_are_written_low_half_and_mark_sse_in_use() {
+        let mut state = fp_state(NT_X86_XSTATE, 832);
+        state.bytes_mut()[FXSAVE_XMM + 40..FXSAVE_XMM + 48].fill(0xEE);
+        state.set_xmm_low(2, 0x1122_3344_5566_7788);
+        assert_eq!(state.xmm_low(2), 0x1122_3344_5566_7788);
+        assert_eq!(state.xmm_low(0), 0);
+        // The upper half of the register is cleared.
+        assert!(
+            state.bytes()[FXSAVE_XMM + 40..FXSAVE_XMM + 48]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
+        let header = &state.bytes()[XSAVE_XSTATE_BV..XSAVE_XSTATE_BV + 8];
+        assert_eq!(
+            u64::from_le_bytes(header.try_into().expect("8 bytes")),
+            XSTATE_SSE
+        );
+        let copy = state.duplicate().expect("copy");
+        assert_eq!(copy.bytes(), state.bytes());
+        assert_eq!((copy.len, copy.regset), (832, NT_X86_XSTATE));
+
+        // The legacy set has no XSAVE header to mark.
+        let mut legacy = fp_state(NT_PRFPREG, FPREGSET_SIZE);
+        legacy.set_xmm_low(0, 5);
+        assert_eq!(legacy.xmm_low(0), 5);
+    }
+
+    #[test]
+    fn st0_is_read_only_while_its_tag_holds_a_value() {
+        let mut state = fp_state(NT_PRFPREG, FPREGSET_SIZE);
+        // One push onto an empty stack at TOP 0 leaves TOP at 7.
+        state.bytes_mut()[FXSAVE_FSW..FXSAVE_FSW + 2].copy_from_slice(&(7u16 << 11).to_le_bytes());
+        let value = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        state.bytes_mut()[FXSAVE_ST0..FXSAVE_ST0 + 10].copy_from_slice(&value);
+        assert_eq!(state.st0(), None);
+        state.bytes_mut()[FXSAVE_FTW] = 1 << 6;
+        assert_eq!(state.st0(), None, "another register's tag is not ST0's");
+        state.bytes_mut()[FXSAVE_FTW] = 1 << 7;
+        assert_eq!(state.st0(), Some(value));
+        state.empty_x87_stack();
+        assert_eq!(state.st0(), None);
+    }
+
+    #[test]
+    fn native_declarations_are_checked_before_anything_is_saved() {
+        use crate::types::Float;
+
+        let wide = Signature {
+            wide_arguments: &[0],
+            ..Signature::default()
+        };
+        assert!(matches!(
+            native_classes(&[1], &wide),
+            Err(SysError::Unsupported { .. })
+        ));
+        let float = Signature {
+            float_arguments: &[(0, Float::F32)],
+            ..Signature::default()
+        };
+        assert!(matches!(
+            native_classes(&[0; MAX_ARGUMENTS + 1], &float),
+            Err(SysError::InvalidArgument {
+                index: MAX_ARGUMENTS,
+                ..
+            })
+        ));
+        assert!(matches!(
+            native_classes(&[1 << 32], &float),
+            Err(SysError::InvalidArgument { index: 0, .. })
+        ));
+        let classes = native_classes(&[u64::from(1.0f32.to_bits()), 7], &float).expect("valid");
+        assert_eq!(classes.sysv(&[1, 7]).vectors, 1);
+        // Without floating-point declarations the seventh argument stays a
+        // stack argument, as in 0.5.0.
+        assert!(native_classes(&[0; MAX_ARGUMENTS + 1], &Signature::default()).is_ok());
     }
 
     #[test]

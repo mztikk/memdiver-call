@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Mutex;
 
 use memdiver::{Address, PointerWidth, Process, RegionMap};
-use memdiver_call_sys::{CallOutcome, MAX_ARGUMENTS, SysError};
+use memdiver_call_sys::{CallOutcome, Float, MAX_ARGUMENTS, SysError};
 
 use crate::error::{Error, PlatformError, status_from_sys};
 use crate::options::CallOptions;
@@ -232,7 +232,11 @@ impl RemoteCaller {
     ///
     /// On a 32-bit `x86` target (native Windows `x86` or a Wine 32-bit PE),
     /// [`CallOptions::with_wide_arguments`] marks arguments that occupy two
-    /// 32-bit stack slots; unlisted arguments must fit in 32 bits.
+    /// 32-bit stack slots; unlisted integer arguments must fit in 32 bits.
+    ///
+    /// On every target, [`CallOptions::with_float_arguments`] marks `float`
+    /// and `double` arguments, and [`CallOptions::with_float_return`] makes
+    /// the result the bits of a floating-point return value.
     ///
     /// On a Wine 32-bit target, [`CallOptions::with_safe_point`] waits for the
     /// target's main thread to reach a chosen 32-bit instruction before
@@ -329,7 +333,7 @@ impl RemoteCaller {
         let regions = self.region_map()?;
         match self.kind {
             TargetKind::Wine32 => self.validate_wine32(function, args, options, &regions),
-            TargetKind::Wine64 => self.validate_wine64(function, options, &regions),
+            TargetKind::Wine64 => self.validate_wine64(function, args, options, &regions),
             TargetKind::Native => self.validate_native(function, args, options, &regions),
         }
     }
@@ -342,7 +346,6 @@ impl RemoteCaller {
         options: &CallOptions,
         regions: &RegionMap,
     ) -> Result<(), Error> {
-        let _ = args;
         if options.safe_point().is_some() {
             return Err(Error::Unsupported {
                 operation: "call",
@@ -364,15 +367,8 @@ impl RemoteCaller {
                     reason: "the address does not fit in a 32-bit target",
                 });
             }
-            let wide = wide_flags(args.len(), options)?;
-            for (index, argument) in args.iter().enumerate() {
-                if !wide[index] && *argument > u64::from(u32::MAX) {
-                    return Err(Error::InvalidArgument {
-                        index,
-                        reason: "the value does not fit in a 32-bit argument slot",
-                    });
-                }
-            }
+            let kinds = argument_kinds(args, options)?;
+            check_x86_arguments(&kinds, args, options.abi())?;
         }
         #[cfg(not(target_arch = "x86"))]
         {
@@ -382,6 +378,7 @@ impl RemoteCaller {
                     reason: "64-bit argument specifications only apply to 32-bit x86 targets",
                 });
             }
+            argument_kinds(args, options)?;
         }
         self.require_executable(regions, function)
     }
@@ -406,15 +403,8 @@ impl RemoteCaller {
                 reason: "the address does not fit in a 32-bit target",
             });
         }
-        let wide = wide_flags(args.len(), options)?;
-        for (index, argument) in args.iter().enumerate() {
-            if !wide[index] && *argument > u64::from(u32::MAX) {
-                return Err(Error::InvalidArgument {
-                    index,
-                    reason: "the value does not fit in a 32-bit argument slot",
-                });
-            }
-        }
+        let kinds = argument_kinds(args, options)?;
+        check_x86_arguments(&kinds, args, options.abi())?;
         if let Some(tid) = options.thread()
             && tid != self.process.pid()
         {
@@ -450,12 +440,14 @@ impl RemoteCaller {
     /// Validation for a 64-bit Windows PE under Wine.
     ///
     /// The Microsoft x64 convention passes every argument as a full 64-bit
-    /// value, so there are no wide declarations and no narrowing check; the
-    /// argument count is checked for every target kind. The backend
-    /// additionally refuses a safe point outside a 64-bit PE image.
+    /// value, so there are no wide declarations and no narrowing check
+    /// beyond an `f32`'s 32 bits; the argument count is checked for every
+    /// target kind. The backend additionally refuses a safe point outside a
+    /// 64-bit PE image.
     fn validate_wine64(
         &self,
         function: Address,
+        args: &[u64],
         options: &CallOptions,
         regions: &RegionMap,
     ) -> Result<(), Error> {
@@ -477,6 +469,7 @@ impl RemoteCaller {
                 reason: "64-bit argument specifications only apply to 32-bit x86 targets",
             });
         }
+        argument_kinds(args, options)?;
         if let Some(tid) = options.thread()
             && tid != self.process.pid()
         {
@@ -714,13 +707,13 @@ fn call_pinned(
         });
     }
     let pid = caller.process.pid();
-    let outcome = memdiver_call_sys::call(
+    let outcome = memdiver_call_sys::call_typed(
         &caller.execution,
         &caller.process,
         function.get(),
         args,
         options.abi().into(),
-        options.wide_arguments(),
+        &options.signature(),
     );
     finish(function, pid, outcome)
 }
@@ -755,7 +748,7 @@ fn native_call(
     if !caller.process.is_alive() {
         return Err(detach_after(attached, Error::TargetExited { pid }, pid));
     }
-    let outcome = attached.call(&caller.process, function.get(), args);
+    let outcome = attached.call_typed(&caller.process, function.get(), args, &options.signature());
     finish(function, pid, outcome)
 }
 
@@ -779,7 +772,7 @@ fn wine_call(
         function: function.get(),
         args,
         abi: options.abi().into(),
-        wide_arguments: options.wide_arguments(),
+        signature: options.signature(),
         safe_point: options.safe_point().map(Address::get),
         timeout: options.safe_point_timeout(),
     };
@@ -807,25 +800,128 @@ fn check_bitness(process: &Process) -> Result<(), Error> {
     Ok(())
 }
 
-/// Builds the per-argument wide flag, validating the declared indices.
-fn wide_flags(argument_count: usize, options: &CallOptions) -> Result<Vec<bool>, Error> {
-    let mut wide = vec![false; argument_count];
+/// What one declared argument holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// An integer or a pointer.
+    Integer,
+    /// A 64-bit integer on `x86`.
+    Wide,
+    /// A `float`.
+    F32,
+    /// A `double`.
+    F64,
+}
+
+impl Kind {
+    fn is_float(self) -> bool {
+        matches!(self, Self::F32 | Self::F64)
+    }
+}
+
+/// Resolves the 64-bit and floating-point declarations against `args`:
+/// indices in range, none repeated or declared both ways, and every `f32`
+/// value within 32 bits.
+fn argument_kinds(args: &[u64], options: &CallOptions) -> Result<Vec<Kind>, Error> {
+    let mut kinds = vec![Kind::Integer; args.len()];
     for &index in options.wide_arguments() {
-        let Some(slot) = wide.get_mut(index) else {
+        let Some(slot) = kinds.get_mut(index) else {
             return Err(Error::InvalidArgument {
                 index,
                 reason: "the wide-argument index is out of range",
             });
         };
-        if *slot {
+        if *slot == Kind::Wide {
             return Err(Error::InvalidArgument {
                 index,
                 reason: "the wide-argument index is repeated",
             });
         }
-        *slot = true;
+        *slot = Kind::Wide;
     }
-    Ok(wide)
+    for &(index, float) in options.float_arguments() {
+        let Some(slot) = kinds.get_mut(index) else {
+            return Err(Error::InvalidArgument {
+                index,
+                reason: "the floating-point argument index is out of range",
+            });
+        };
+        match *slot {
+            Kind::Integer => {}
+            Kind::Wide => {
+                return Err(Error::InvalidArgument {
+                    index,
+                    reason: "the argument is declared both 64-bit and floating-point",
+                });
+            }
+            Kind::F32 | Kind::F64 => {
+                return Err(Error::InvalidArgument {
+                    index,
+                    reason: "the floating-point argument index is repeated",
+                });
+            }
+        }
+        *slot = match float {
+            Float::F32 => Kind::F32,
+            Float::F64 => Kind::F64,
+        };
+    }
+    for (index, (kind, value)) in kinds.iter().zip(args).enumerate() {
+        if *kind == Kind::F32 && *value > u64::from(u32::MAX) {
+            return Err(Error::InvalidArgument {
+                index,
+                reason: "an f32 argument carries its bits in the low 32 bits of its slot",
+            });
+        }
+    }
+    Ok(kinds)
+}
+
+/// Refuses what a 32-bit `x86` convention cannot pass: an integer argument
+/// wider than its 32-bit slot that is not declared wide, and a register
+/// argument (the `thiscall` `this`, the first two integer `fastcall`
+/// arguments) that is not a 32-bit integer.
+fn check_x86_arguments(
+    kinds: &[Kind],
+    args: &[u64],
+    abi: crate::options::CallAbi,
+) -> Result<(), Error> {
+    use crate::options::CallAbi;
+
+    for (index, (kind, value)) in kinds.iter().zip(args).enumerate() {
+        if *kind == Kind::Integer && *value > u64::from(u32::MAX) {
+            return Err(Error::InvalidArgument {
+                index,
+                reason: "the value does not fit in a 32-bit argument slot",
+            });
+        }
+    }
+    let registers: Vec<usize> = match abi {
+        CallAbi::Thiscall => (0..kinds.len().min(1)).collect(),
+        CallAbi::Fastcall => (0..kinds.len())
+            .filter(|index| !kinds[*index].is_float())
+            .take(2)
+            .collect(),
+        _ => Vec::new(),
+    };
+    for index in registers {
+        match kinds[index] {
+            Kind::Integer => {}
+            Kind::Wide => {
+                return Err(Error::Unsupported {
+                    operation: "call",
+                    reason: "64-bit register arguments are not supported; only stack arguments may be wide",
+                });
+            }
+            Kind::F32 | Kind::F64 => {
+                return Err(Error::Unsupported {
+                    operation: "call",
+                    reason: "the thiscall `this` argument must be an integer or a pointer",
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Validates the ABI and thread selection before any operating-system call.
@@ -1197,6 +1293,97 @@ mod tests {
             } => assert_eq!(function, FUNCTION),
             other => panic!("unexpected error: {other:?}"),
         }
+    }
+
+    #[test]
+    fn declarations_are_resolved_before_the_target_is_touched() {
+        let options = CallOptions::new()
+            .with_wide_arguments(&[1])
+            .with_float_arguments(&[(0, Float::F32), (2, Float::F64)]);
+        let args = [u64::from(1.5f32.to_bits()), 1 << 40, 2.5f64.to_bits()];
+        assert_eq!(
+            argument_kinds(&args, &options).ok(),
+            Some(vec![Kind::F32, Kind::Wide, Kind::F64])
+        );
+        let refusal = |options: CallOptions, args: &[u64]| match argument_kinds(args, &options) {
+            Err(Error::InvalidArgument { index, reason }) => (index, reason),
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert_eq!(
+            refusal(
+                CallOptions::new().with_float_arguments(&[(1, Float::F32)]),
+                &[0]
+            ),
+            (1, "the floating-point argument index is out of range")
+        );
+        assert_eq!(
+            refusal(
+                CallOptions::new().with_float_arguments(&[(0, Float::F32), (0, Float::F64)]),
+                &[0]
+            ),
+            (0, "the floating-point argument index is repeated")
+        );
+        assert_eq!(
+            refusal(
+                CallOptions::new()
+                    .with_wide_arguments(&[0])
+                    .with_float_arguments(&[(0, Float::F64)]),
+                &[0]
+            ),
+            (0, "the argument is declared both 64-bit and floating-point")
+        );
+        assert_eq!(
+            refusal(
+                CallOptions::new().with_float_arguments(&[(1, Float::F32)]),
+                &[0, 1 << 32]
+            ),
+            (
+                1,
+                "an f32 argument carries its bits in the low 32 bits of its slot"
+            )
+        );
+    }
+
+    #[test]
+    fn x86_registers_take_only_32_bit_integers() {
+        use crate::options::CallAbi;
+
+        let unsupported =
+            |result: Result<(), Error>| matches!(result, Err(Error::Unsupported { .. }));
+        // A floating-point `this`.
+        assert!(unsupported(check_x86_arguments(
+            &[Kind::F32, Kind::Integer],
+            &[0, 0],
+            CallAbi::Thiscall
+        )));
+        // `fastcall` skips a floating-point argument, so the wide third
+        // argument would become the second register argument.
+        assert!(unsupported(check_x86_arguments(
+            &[Kind::F64, Kind::Integer, Kind::Wide],
+            &[0, 0, 0],
+            CallAbi::Fastcall
+        )));
+        assert!(
+            check_x86_arguments(
+                &[Kind::F64, Kind::Integer, Kind::Integer, Kind::Wide],
+                &[u64::MAX, 1, 2, u64::MAX],
+                CallAbi::Fastcall
+            )
+            .is_ok()
+        );
+        // A wide `this` stays refused, as before.
+        assert!(unsupported(check_x86_arguments(
+            &[Kind::Wide],
+            &[0],
+            CallAbi::Thiscall
+        )));
+        assert!(matches!(
+            check_x86_arguments(&[Kind::Integer, Kind::F64], &[1 << 32, 0], CallAbi::Cdecl),
+            Err(Error::InvalidArgument { index: 0, .. })
+        ));
+        assert!(
+            check_x86_arguments(&[Kind::F64, Kind::F32], &[u64::MAX, 1], CallAbi::Stdcall).is_ok()
+        );
     }
 
     #[test]

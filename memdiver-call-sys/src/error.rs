@@ -57,6 +57,13 @@ pub enum CallStatus {
     /// holds the thread with `PTRACE_SEIZE`. Issue the call before such hooks
     /// are installed, or from a thread the runtime is not servicing.
     UndispatchedException(i32),
+    /// A floating-point return was declared, but the function returned with
+    /// an empty `x87` register stack, so it left no value in `ST0`.
+    ///
+    /// The declared return type does not match the function: a 32-bit
+    /// function returns `float` and `double` in `ST0`, and one returning an
+    /// integer or nothing leaves the stack empty.
+    NoFloatResult,
 }
 
 impl fmt::Display for CallStatus {
@@ -83,6 +90,10 @@ impl fmt::Display for CallStatus {
                 "the called code raised a fault (signal {signal}) that was never dispatched and \
                  never returned to the breakpoint; under Wine, issue the call before the client \
                  installs its hooks"
+            ),
+            Self::NoFloatResult => f.write_str(
+                "the function returned no floating-point value in ST0; the declared return type \
+                 does not match it",
             ),
         }
     }

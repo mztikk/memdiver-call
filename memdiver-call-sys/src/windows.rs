@@ -24,6 +24,7 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::error::{CallOutcome, CallStatus, OsFailure, SysError};
 use crate::stub::{self, GeneratedStub};
+use crate::types::{Classes, Signature};
 #[cfg(target_arch = "x86")]
 use crate::x86_args::{self, X86Abi};
 use crate::{Abi, Failures, MAX_ARGUMENTS, inspect};
@@ -98,6 +99,8 @@ pub fn open_execution(pid: u32) -> Result<Execution, SysError> {
 /// reads the result, and frees every allocation it created. If the wait fails,
 /// the thread may still be running and both remote pages are abandoned and
 /// reported as [`SysError::Leak`] instead of being freed.
+///
+/// This is [`call_typed`] with only 64-bit integer declarations.
 pub fn call(
     execution: &Execution,
     process: &Process,
@@ -106,8 +109,32 @@ pub fn call(
     abi: Abi,
     wide_arguments: &[usize],
 ) -> CallOutcome {
+    let signature = Signature {
+        wide_arguments,
+        ..Signature::default()
+    };
+    call_typed(execution, process, function, args, abi, &signature)
+}
+
+/// Calls a function in the target process with declared argument and return
+/// types.
+///
+/// Like [`call`], with floating-point arguments and a floating-point return
+/// value. On `x86_64` the stub loads `XMM0`-`XMM3` with arguments 0-3 as well
+/// as the general registers when any argument is floating-point, and stores
+/// `XMM0` as the result for a floating-point return. On `x86` floating-point
+/// arguments are stack slots, and the stub pops a floating-point return from
+/// `ST0`. A `float` result is returned in the low 32 bits.
+pub fn call_typed(
+    execution: &Execution,
+    process: &Process,
+    function: u64,
+    args: &[u64],
+    abi: Abi,
+    signature: &Signature<'_>,
+) -> CallOutcome {
     let mut state = RemoteState::new(execution.raw() as HANDLE, page_size());
-    let result = call_inner(&mut state, process, function, args, abi, wide_arguments);
+    let result = call_inner(&mut state, process, function, args, abi, signature);
     let cleanup = state.cleanup();
     CallOutcome { result, cleanup }
 }
@@ -350,7 +377,7 @@ fn call_inner(
     function: u64,
     args: &[u64],
     abi: Abi,
-    wide_arguments: &[usize],
+    signature: &Signature<'_>,
 ) -> Result<u64, SysError> {
     if args.len() > MAX_ARGUMENTS {
         return Err(SysError::InvalidArgument {
@@ -366,29 +393,22 @@ fn call_inner(
                 reason: "only the platform default ABI is supported on x86_64",
             });
         }
-        if !wide_arguments.is_empty() {
+        if !signature.wide_arguments.is_empty() {
             return Err(SysError::Unsupported {
                 operation: "remote call",
                 reason: "64-bit argument specifications only apply to 32-bit x86 targets",
             });
         }
     }
-    #[cfg(target_arch = "x86")]
-    let _ = wide_arguments;
+    let classes = Classes::resolve(args.len(), signature)?;
+    classes.check_f32(args)?;
 
     let stub_address = state.allocate_near(function)?;
     state.stub = Some(stub_address);
     let result_address = state.allocate_any()?;
     state.result = Some(result_address);
 
-    let generated = generate(
-        stub_address,
-        function,
-        result_address,
-        args,
-        abi,
-        wide_arguments,
-    )?;
+    let generated = generate(stub_address, function, result_address, args, abi, &classes)?;
     process
         .write(Address::new(stub_address as u64), &generated.bytes)
         .map_err(inspect("Process::write"))?;
@@ -408,7 +428,7 @@ fn call_inner(
     if completed == 0 {
         return Err(SysError::CallFailed(CallStatus::NoCompletion));
     }
-    Ok(value)
+    Ok(classes.mask_result(value))
 }
 
 /// Builds the stub for the host architecture.
@@ -419,13 +439,18 @@ fn generate(
     result: usize,
     args: &[u64],
     _abi: Abi,
-    _wide_arguments: &[usize],
+    classes: &Classes,
 ) -> Result<GeneratedStub, SysError> {
+    let vectors = stub::VectorUse {
+        arguments: classes.has_float(args.len()),
+        result: classes.result().is_some(),
+    };
     Ok(stub::build_x64(
         stub_address as u64,
         function,
         result as u64,
         args,
+        vectors,
     ))
 }
 
@@ -437,7 +462,7 @@ fn generate(
     result: usize,
     args: &[u64],
     abi: Abi,
-    wide_arguments: &[usize],
+    classes: &Classes,
 ) -> Result<GeneratedStub, SysError> {
     let function = u32::try_from(function).map_err(|_| SysError::InvalidAddress {
         address: function,
@@ -452,12 +477,13 @@ fn generate(
         reason: "the result address does not fit in a 32-bit target",
     })?;
 
-    let layout = x86_args::build(X86Abi::from(abi), args, wide_arguments)?;
+    let layout = x86_args::build_classes(X86Abi::from(abi), args, classes)?;
     Ok(stub::build_x86(
         stub_address,
         function,
         result_address,
         &layout,
+        classes.result(),
     ))
 }
 

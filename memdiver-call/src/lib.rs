@@ -1,7 +1,7 @@
 //! Call functions inside another local process.
 //!
 //! `memdiver-call` invokes a function that lives in another process on the same
-//! machine and returns its integer result. It is built on the public
+//! machine and returns its result. It is built on the public
 //! [`memdiver`] facade: process pinning, memory reads and writes, regions,
 //! modules, and exports all go through `memdiver`, and `memdiver` is not
 //! modified or reimplemented.
@@ -24,8 +24,11 @@
 //!
 //! - Host and target both `x86_64` on Linux or Windows, or both `x86` on
 //!   Windows. Cross-bitness and WOW64 return [`Error::Unsupported`].
-//! - Up to six integer or pointer arguments, passed in `u64` slots.
-//! - Integer or pointer return value, returned as `u64`.
+//! - Up to six arguments, passed in `u64` slots: integers and pointers, and
+//!   `float`/`double` values declared with
+//!   [`CallOptions::with_float_arguments`].
+//! - An integer or pointer return value, or a floating-point one declared
+//!   with [`CallOptions::with_float_return`], returned as `u64` bits.
 //! - One synchronous call that runs to completion. There is no timeout and no
 //!   cancellation.
 //! - A writable [`memdiver::Process`]. Read-only handles are rejected before
@@ -56,6 +59,30 @@
 //! ```
 //!
 //! A function returning a 64-bit integer uses the full value.
+//!
+//! A floating-point value travels as its IEEE 754 bits. Declare which
+//! arguments are [`Float::F32`] or [`Float::F64`] and the return type, and the
+//! backend places them where the convention wants them (stack slots on `x86`,
+//! vector registers on `x86_64`) and reads the result from `XMM0` or `ST0`:
+//!
+//! ```no_run
+//! # use memdiver::Address;
+//! # use memdiver_call::{CallOptions, Float, RemoteCaller};
+//! # fn main() -> Result<(), memdiver_call::Error> {
+//! # let caller = RemoteCaller::open(4242)?;
+//! // double scale(double factor, int count, float bias)
+//! let options = CallOptions::new()
+//!     .with_float_arguments(&[(0, Float::F64), (2, Float::F32)])
+//!     .with_float_return(Float::F64);
+//! let args = [1.5f64.to_bits(), 3, u64::from(0.25f32.to_bits())];
+//! let raw = caller.call(Address::new(0x1400_0200), &args, &options)?;
+//! let scaled = f64::from_bits(raw);
+//! # let _ = scaled;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! An `f32` occupies the low 32 bits of its slot and of the result.
 //!
 //! # In-process calls
 //!
@@ -105,6 +132,12 @@
 //!   two `fastcall` registers) must be 32-bit. The result is `EDX:EAX`; for a
 //!   32-bit return value only the low half is meaningful. All 32-bit
 //!   conventions are available.
+//! * Every call starts on an empty `x87` stack, as the convention requires,
+//!   even when the safe point is in the middle of an `x87` computation; the
+//!   thread's own stack is restored afterwards. Floating-point arguments are
+//!   stack slots. A declared floating-point return is read from `ST0` and the
+//!   80-bit value is rounded to the declared type as `fstp` would. A function
+//!   that leaves no value there fails with [`CallStatus::NoFloatResult`].
 //! * 64-bit arguments are supported in stack positions; 64-bit register
 //!   arguments are rejected.
 //!
@@ -119,7 +152,8 @@
 //!   four arguments in `RCX`, `RDX`, `R8`, `R9`, a zeroed 32-byte shadow
 //!   space, then arguments five and six on the stack. Every argument is a
 //!   full 64-bit value, so wide declarations are refused. The result is
-//!   `RAX`.
+//!   `RAX`. When any argument is floating-point, arguments 0-3 are loaded into
+//!   `XMM0`-`XMM3` as well, and a floating-point result is read from `XMM0`.
 //! * C++ exceptions or `longjmp` unwinding through the synthetic frame are
 //!   unsupported. The call runs on the game's main thread under its locks and
 //!   thread-local state, which is the caller's risk.
@@ -164,8 +198,8 @@
 //!
 //! # Limitations
 //!
-//! No timeout, cancellation, asynchronous calls, or thread hijacking; no
-//! floating-point, SIMD, struct-by-value, variadic, or C++ `thiscall` on
+//! No timeout, cancellation, asynchronous calls, or thread hijacking; no SIMD
+//! vector, `long double`, struct-by-value, variadic, or C++ `thiscall` on
 //! `x86_64` support; no general remote allocation or string/struct marshalling;
 //! no ARM64; no Linux thread selection beyond the main thread; no `WOW64` or
 //! native cross-bitness calls. A call that never returns hangs the caller.
@@ -200,6 +234,7 @@ mod options;
 
 pub use caller::{RemoteCaller, TargetKind};
 pub use error::{CallStatus, Error, PlatformError};
+pub use memdiver_call_sys::Float;
 pub use options::{CallAbi, CallOptions};
 
 // Re-export the `memdiver` types that appear in this crate's public signatures

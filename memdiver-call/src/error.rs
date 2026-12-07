@@ -70,6 +70,10 @@ pub enum CallStatus {
     /// thread. Issue the call before such hooks are installed, or from a thread
     /// the runtime is not servicing.
     UndispatchedException(i32),
+    /// A floating-point return was declared, but the 32-bit function
+    /// returned with an empty `x87` register stack, so it left no value in
+    /// `ST0`: the declared return type does not match the function.
+    NoFloatResult,
     /// The platform mechanism reported a status this version does not know.
     ///
     /// The enum is non-exhaustive; new platform statuses are added without a
@@ -100,6 +104,10 @@ impl fmt::Display for CallStatus {
                 f,
                 "the called code raised a fault (signal {signal}) that was never dispatched; \
                  under Wine, issue the call before the client installs its hooks"
+            ),
+            Self::NoFloatResult => f.write_str(
+                "the function returned no floating-point value in ST0; the declared return type \
+                 does not match it",
             ),
             Self::Other => f.write_str("the platform reported an unrecognized call status"),
         }
@@ -309,6 +317,7 @@ pub(crate) fn status_from_sys(status: memdiver_call_sys::CallStatus) -> CallStat
         memdiver_call_sys::CallStatus::UndispatchedException(signal) => {
             CallStatus::UndispatchedException(signal)
         }
+        memdiver_call_sys::CallStatus::NoFloatResult => CallStatus::NoFloatResult,
         _ => CallStatus::Other,
     }
 }
@@ -387,6 +396,11 @@ mod tests {
         assert!(undispatched.contains("11"), "{undispatched}");
         assert!(undispatched.contains("Wine"), "{undispatched}");
         assert!(CallStatus::Other.to_string().contains("unrecognized"));
+        assert!(CallStatus::NoFloatResult.to_string().contains("ST0"));
+        assert_eq!(
+            status_from_sys(memdiver_call_sys::CallStatus::NoFloatResult),
+            CallStatus::NoFloatResult
+        );
     }
 
     #[test]

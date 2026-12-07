@@ -217,6 +217,124 @@ pub extern "thiscall" fn fixture_thiscall_add(this: u32, a: u32, b: u32) -> u64 
     u64::from(this.wrapping_add(a).wrapping_add(b))
 }
 
+/// Mixes floating-point and integer arguments and returns a `double`.
+///
+/// Each convention places these six arguments differently: on the `x86`
+/// stack (two slots for each `f64`), in `XMM0`/`RDX`/`XMM2`/`R9` and two stack
+/// slots (Microsoft x64), or in `XMM0`-`XMM3` and `RDI`/`RSI` (SysV). Every
+/// argument has its own weight, so a swapped or misplaced one changes the
+/// result.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_fmix(a: f64, b: usize, c: f32, d: usize, e: f64, f: f32) -> f64 {
+    a * 2.0 + b as f64 - f64::from(c) * 3.0 + d as f64 * 10.0 + e / 4.0 - f64::from(f)
+}
+
+/// Halves a `float`: an `f32` argument and an `f32` return.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_fhalf(value: f32) -> f32 {
+    value * 0.5
+}
+
+/// `fastcall` with floating-point arguments: `ECX` and `EDX` take the integer
+/// arguments `b` and `d`, and `a` and `c` go on the stack.
+#[cfg(all(windows, target_arch = "x86"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "fastcall" fn fixture_fastcall_float(a: f32, b: u32, c: f64, d: u32) -> f64 {
+    f64::from(a) * 2.0 + f64::from(b) * 10.0 + c * 100.0 + f64::from(d) * 1000.0
+}
+
+/// `thiscall` with an `f32` argument and an `f32` return.
+#[cfg(all(windows, target_arch = "x86"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "thiscall" fn fixture_thiscall_float(this: u32, scale: f32) -> f32 {
+    this as f32 * scale
+}
+
+/// `stdcall`: the callee pops three floating-point stack slots.
+#[cfg(all(windows, target_arch = "x86"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "stdcall" fn fixture_stdcall_float(a: f64, b: f32) -> f64 {
+    a - f64::from(b)
+}
+
+/// Safe-point hits of the full-`x87`-stack spin loop.
+#[cfg(all(windows, target_arch = "x86"))]
+static X87_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Spin-loop rounds whose own `x87` values did not come back intact.
+#[cfg(all(windows, target_arch = "x86"))]
+static X87_BROKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Safe point reached with all eight `x87` registers in use, as in the middle
+/// of an `x87` computation. It touches no floating-point state itself (a
+/// 32-bit atomic is a `lock xadd`).
+#[cfg(all(windows, target_arch = "x86"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_x87_point() {
+    X87_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns `value * 1.5` as an integer, through a `double` that
+/// `fixture_x87_scale` returns in `ST0`. On a full `x87` stack that load
+/// overflows into the NaN indefinite, and the result becomes 0.
+#[cfg(all(windows, target_arch = "x86"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_x87_user(value: u32) -> u32 {
+    let scale: extern "C" fn(u32) -> f64 = std::hint::black_box(fixture_x87_scale);
+    scale(value) as u32
+}
+
+/// Scales an integer; the `double` result is returned in `ST0`.
+#[cfg(all(windows, target_arch = "x86"))]
+#[inline(never)]
+extern "C" fn fixture_x87_scale(value: u32) -> f64 {
+    f64::from(value) * 1.5
+}
+
+/// Number of spin-loop rounds whose `x87` values were lost.
+#[cfg(all(windows, target_arch = "x86"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn fixture_x87_broken() -> u32 {
+    X87_BROKEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Loads eight `x87` values, calls the safe point with all of them on the
+/// stack, then sums them. A round whose sum is not 8 lost its values to a
+/// call that did not restore the thread's `x87` stack.
+#[cfg(all(windows, target_arch = "x86"))]
+fn spin_with_a_full_x87_stack() -> ! {
+    loop {
+        let mut sum = 0f64;
+        // SAFETY: the block pushes eight values and pops them all, so the
+        // `x87` stack is empty on entry and exit as `clobber_abi("C")`
+        // requires; `fixture_x87_point` does not touch `x87` state; `EDI` is
+        // callee-saved, so it still holds the address of `sum` after the call.
+        unsafe {
+            core::arch::asm!(
+                "fld1", "fld1", "fld1", "fld1", "fld1", "fld1", "fld1", "fld1",
+                "call {point}",
+                "faddp", "faddp", "faddp", "faddp", "faddp", "faddp", "faddp",
+                "fstpl (%edi)",
+                point = sym fixture_x87_point,
+                in("edi") &raw mut sum,
+                clobber_abi("C"),
+                options(att_syntax),
+            );
+        }
+        if sum != 8.0 {
+            X87_BROKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// Converts a function or static address to a numeric target address.
 fn address_of(pointer: *const ()) -> u64 {
     pointer as u64
@@ -253,6 +371,12 @@ fn main() {
     {
         use std::fmt::Write as _;
         let _ = write!(ready, " tick={:#x}", address_of(fixture_tick as *const ()),);
+        let _ = write!(
+            ready,
+            " fmix={:#x} fhalf={:#x}",
+            address_of(fixture_fmix as *const ()),
+            address_of(fixture_fhalf as *const ()),
+        );
     }
     #[cfg(target_os = "linux")]
     {
@@ -290,6 +414,20 @@ fn main() {
             address_of(fixture_stdcall64 as *const ()),
             address_of(fixture_thiscall64 as *const ()),
         );
+        let _ = write!(
+            ready,
+            " ffast={:#x} fthis={:#x} fstd={:#x}",
+            address_of(fixture_fastcall_float as *const ()),
+            address_of(fixture_thiscall_float as *const ()),
+            address_of(fixture_stdcall_float as *const ()),
+        );
+        let _ = write!(
+            ready,
+            " x87point={:#x} x87user={:#x} x87broken={:#x}",
+            address_of(fixture_x87_point as *const ()),
+            address_of(fixture_x87_user as *const ()),
+            address_of(fixture_x87_broken as *const ()),
+        );
     }
 
     println!("{ready}");
@@ -302,6 +440,11 @@ fn main() {
         loop {
             std::hint::black_box(fixture_add(2, 3));
         }
+    }
+
+    #[cfg(all(windows, target_arch = "x86"))]
+    if std::env::var_os("MEMDIVER_CALL_FIXTURE_X87_SPIN").is_some() {
+        spin_with_a_full_x87_stack();
     }
 
     if std::env::var_os("MEMDIVER_CALL_FIXTURE_SPIN").is_some() {

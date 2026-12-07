@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::Fixture;
 use memdiver::{Address, Process};
-use memdiver_call::{CallAbi, CallOptions, Error, RemoteCaller};
+use memdiver_call::{CallAbi, CallOptions, Error, Float, RemoteCaller};
 
 /// Value returned by the fixture's `fixture_ping`.
 const PING_VALUE: u64 = 0x5049_4E47;
@@ -20,6 +20,33 @@ const STORED_VALUE: u64 = 0xCAFE_BABE;
 fn open(fixture: &Fixture) -> RemoteCaller {
     RemoteCaller::open(fixture.pid()).expect("RemoteCaller::open")
 }
+
+/// Arguments of `fixture_fmix(1.5, 2, 0.25, 3, 8.0, -0.5)` as slot bits.
+fn fmix_arguments() -> [u64; 6] {
+    [
+        1.5f64.to_bits(),
+        2,
+        u64::from(0.25f32.to_bits()),
+        3,
+        8.0f64.to_bits(),
+        u64::from((-0.5f32).to_bits()),
+    ]
+}
+
+/// The declarations of `fixture_fmix`.
+fn fmix_options() -> CallOptions {
+    CallOptions::new()
+        .with_float_arguments(&[
+            (0, Float::F64),
+            (2, Float::F32),
+            (4, Float::F64),
+            (5, Float::F32),
+        ])
+        .with_float_return(Float::F64)
+}
+
+/// What `fixture_fmix` returns for [`fmix_arguments`].
+const FMIX_RESULT: f64 = 36.75;
 
 #[test]
 fn open_calls_two_arguments() {
@@ -536,6 +563,119 @@ fn wide_arguments_are_unsupported_on_64_bit_targets() {
         matches!(error, Error::Unsupported { .. }),
         "unexpected error: {error:?}"
     );
+}
+
+#[test]
+fn floating_point_arguments_and_returns_reach_their_registers() {
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+    let result = caller
+        .call(
+            Address::new(fixture.fmix),
+            &fmix_arguments(),
+            &fmix_options(),
+        )
+        .expect("fmix");
+    assert_eq!(f64::from_bits(result), FMIX_RESULT);
+
+    let options = CallOptions::new()
+        .with_float_arguments(&[(0, Float::F32)])
+        .with_float_return(Float::F32);
+    let half = caller
+        .call(
+            Address::new(fixture.fhalf),
+            &[u64::from(5.0f32.to_bits())],
+            &options,
+        )
+        .expect("fhalf");
+    assert_eq!(half >> 32, 0, "an f32 result has only its low 32 bits");
+    assert_eq!(f32::from_bits(half as u32), 2.5);
+    // The target keeps running normally after the calls.
+    fixture.ping();
+}
+
+#[test]
+fn an_f32_wider_than_32_bits_is_refused_before_the_call() {
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+    let error = caller
+        .call(
+            Address::new(fixture.fhalf),
+            &[1 << 32],
+            &CallOptions::new().with_float_arguments(&[(0, Float::F32)]),
+        )
+        .expect_err("an f32 slot holds 32 bits");
+    assert!(
+        matches!(error, Error::InvalidArgument { index: 0, .. }),
+        "unexpected error: {error:?}"
+    );
+    fixture.ping();
+}
+
+#[cfg(all(windows, target_arch = "x86"))]
+#[test]
+fn x86_floating_point_arguments_follow_each_convention() {
+    let mut fixture = Fixture::spawn();
+    let caller = open(&fixture);
+
+    // ECX = 3 and EDX = 7: `fastcall` skips the floating-point arguments.
+    let options = CallOptions::new()
+        .with_abi(CallAbi::Fastcall)
+        .with_float_arguments(&[(0, Float::F32), (2, Float::F64)])
+        .with_float_return(Float::F64);
+    let result = caller
+        .call(
+            Address::new(fixture.fastcall_float),
+            &[u64::from(0.5f32.to_bits()), 3, 0.25f64.to_bits(), 7],
+            &options,
+        )
+        .expect("fastcall_float");
+    assert_eq!(f64::from_bits(result), 7056.0);
+
+    let options = CallOptions::new()
+        .with_abi(CallAbi::Thiscall)
+        .with_float_arguments(&[(1, Float::F32)])
+        .with_float_return(Float::F32);
+    let result = caller
+        .call(
+            Address::new(fixture.thiscall_float),
+            &[6, u64::from(1.5f32.to_bits())],
+            &options,
+        )
+        .expect("thiscall_float");
+    assert_eq!(f32::from_bits(result as u32), 9.0);
+
+    let options = CallOptions::new()
+        .with_abi(CallAbi::Stdcall)
+        .with_float_arguments(&[(0, Float::F64), (1, Float::F32)])
+        .with_float_return(Float::F64);
+    for round in 0..3u32 {
+        let value = f64::from(round) + 10.5;
+        let result = caller
+            .call(
+                Address::new(fixture.stdcall_float),
+                &[value.to_bits(), u64::from(0.5f32.to_bits())],
+                &options,
+            )
+            .expect("stdcall_float");
+        assert_eq!(f64::from_bits(result), f64::from(round) + 10.0);
+    }
+
+    // A floating-point `this` is refused before anything is created.
+    let error = caller
+        .call(
+            Address::new(fixture.thiscall_float),
+            &[0, 0],
+            &CallOptions::new()
+                .with_abi(CallAbi::Thiscall)
+                .with_float_arguments(&[(0, Float::F32)]),
+        )
+        .expect_err("float this");
+    assert!(
+        matches!(error, Error::Unsupported { .. }),
+        "unexpected error: {error:?}"
+    );
+    fixture.ping();
 }
 
 #[test]

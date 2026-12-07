@@ -16,6 +16,9 @@ injection workspace's `unsafe` lives in `memdiver-inject-sys`):
   `x86` and Microsoft x64 call frames, and the PE-image checks.
 * In-process calls (`local`): the inline-assembly thunks that call a function
   of the calling process on the calling thread.
+* Declared argument and return types (`Signature`): 64-bit `x86` stack
+  arguments, and `float`/`double` arguments and returns through the vector
+  registers or the `x87` stack, depending on the convention.
 
 It deliberately contains no policy of its own beyond the mechanism invariants
 needed to execute a request safely (argument count, address classes, frame

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use memdiver::Address;
+use memdiver_call_sys::{Float, Signature};
 
 /// Default bound on the safe-point wait.
 pub(crate) const DEFAULT_SAFE_POINT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -52,6 +53,8 @@ pub struct CallOptions {
     abi: CallAbi,
     thread: Option<u32>,
     wide_arguments: Vec<usize>,
+    float_arguments: Vec<(usize, Float)>,
+    float_return: Option<Float>,
     safe_point: Option<Address>,
     safe_point_timeout: Duration,
 }
@@ -97,6 +100,45 @@ impl CallOptions {
     #[must_use]
     pub fn with_wide_arguments(mut self, indices: &[usize]) -> Self {
         self.wide_arguments = indices.to_vec();
+        self
+    }
+
+    /// Declares which arguments are `float` ([`Float::F32`]) or `double`
+    /// ([`Float::F64`]).
+    ///
+    /// A floating-point argument carries its IEEE 754 bits in its slot: an
+    /// `f32` as `u64::from(x.to_bits())`, which must fit in 32 bits, an `f64`
+    /// as `x.to_bits()`. The convention decides where it goes:
+    ///
+    /// - `x86` (native Windows `x86`, a 32-bit PE under Wine): a stack slot
+    ///   for an `f32`, two for an `f64`, low-order first. `fastcall` passes
+    ///   its first two integer arguments in `ECX`/`EDX` and skips
+    ///   floating-point ones; a `thiscall` `this` cannot be floating-point.
+    /// - Microsoft x64 (native Windows `x86_64`, a 64-bit PE under Wine):
+    ///   arguments 0-3 in `XMM0`-`XMM3` by position, then stack slots.
+    /// - SysV AMD64 (native Linux `x86_64`): `XMM0` and on in order, with
+    ///   integer arguments in the integer registers in their own order.
+    ///
+    /// An index may be declared once, and not also 64-bit. The list replaces
+    /// any earlier floating-point declaration.
+    #[must_use]
+    pub fn with_float_arguments(mut self, floats: &[(usize, Float)]) -> Self {
+        self.float_arguments = floats.to_vec();
+        self
+    }
+
+    /// Declares that the function returns `float` or `double`.
+    ///
+    /// The call then returns the result's IEEE 754 bits instead of the
+    /// integer return register: an `f32` in the low 32 bits
+    /// (`f32::from_bits(result as u32)`), an `f64` in all 64
+    /// (`f64::from_bits(result)`). It is read from `XMM0` on `x86_64` and
+    /// from `ST0` on `x86`; on an `x86` target a function that leaves no
+    /// value in `ST0` fails with [`crate::CallStatus::NoFloatResult`] where
+    /// the platform can tell (a 32-bit PE under Wine).
+    #[must_use]
+    pub fn with_float_return(mut self, float: Float) -> Self {
+        self.float_return = Some(float);
         self
     }
 
@@ -149,6 +191,27 @@ impl CallOptions {
         &self.wide_arguments
     }
 
+    /// Returns the arguments declared floating-point, with their types.
+    #[must_use]
+    pub fn float_arguments(&self) -> &[(usize, Float)] {
+        &self.float_arguments
+    }
+
+    /// Returns the declared floating-point return type, if any.
+    #[must_use]
+    pub fn float_return(&self) -> Option<Float> {
+        self.float_return
+    }
+
+    /// The declarations in the mechanism's form.
+    pub(crate) fn signature(&self) -> Signature<'_> {
+        Signature {
+            wide_arguments: &self.wide_arguments,
+            float_arguments: &self.float_arguments,
+            float_return: self.float_return,
+        }
+    }
+
     /// Returns the selected safe point, if any.
     #[must_use]
     pub fn safe_point(&self) -> Option<Address> {
@@ -168,6 +231,8 @@ impl Default for CallOptions {
             abi: CallAbi::Auto,
             thread: None,
             wide_arguments: Vec::new(),
+            float_arguments: Vec::new(),
+            float_return: None,
             safe_point: None,
             safe_point_timeout: DEFAULT_SAFE_POINT_TIMEOUT,
         }
@@ -184,6 +249,8 @@ mod tests {
         assert_eq!(options.abi(), CallAbi::Auto);
         assert_eq!(options.thread(), None);
         assert!(options.wide_arguments().is_empty());
+        assert!(options.float_arguments().is_empty());
+        assert_eq!(options.float_return(), None);
         assert_eq!(options.safe_point(), None);
         assert_eq!(options.safe_point_timeout(), DEFAULT_SAFE_POINT_TIMEOUT);
         assert_eq!(CallAbi::default(), CallAbi::Auto);
@@ -202,6 +269,26 @@ mod tests {
         let options = CallOptions::new().with_wide_arguments(&[1, 3]);
         assert_eq!(options.wide_arguments(), &[1, 3]);
         assert!(CallOptions::new().wide_arguments().is_empty());
+    }
+
+    #[test]
+    fn floating_point_declarations_are_configurable_and_reach_the_signature() {
+        let options = CallOptions::new()
+            .with_wide_arguments(&[2])
+            .with_float_arguments(&[(0, Float::F32), (1, Float::F64)])
+            .with_float_return(Float::F64);
+        assert_eq!(
+            options.float_arguments(),
+            &[(0, Float::F32), (1, Float::F64)]
+        );
+        assert_eq!(options.float_return(), Some(Float::F64));
+        let signature = options.signature();
+        assert_eq!(signature.wide_arguments, &[2]);
+        assert_eq!(signature.float_arguments, options.float_arguments());
+        assert_eq!(signature.float_return, Some(Float::F64));
+        // A new list replaces the old one.
+        let replaced = options.with_float_arguments(&[(3, Float::F32)]);
+        assert_eq!(replaced.float_arguments(), &[(3, Float::F32)]);
     }
 
     #[test]

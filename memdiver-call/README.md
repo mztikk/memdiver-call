@@ -54,6 +54,8 @@ injection for its own sake.
 | Same-bitness target | yes | yes | yes |
 | 0–6 integer/pointer arguments (`u64` slots) | yes | yes | yes (each value must fit in 32 bits) |
 | Integer/pointer return as `u64` | yes | yes | yes (`EDX:EAX`) |
+| `float`/`double` arguments (`with_float_arguments`) | `XMM0`–`XMM5` in order | `XMM0`–`XMM3` by position, then stack | stack slots |
+| `float`/`double` return (`with_float_return`) | `XMM0` | `XMM0` | `ST0` |
 | `Auto` ABI | SysV AMD64 | Microsoft x64 | `cdecl` |
 | `cdecl` | — | — | yes |
 | `stdcall` | — | — | yes |
@@ -64,7 +66,7 @@ injection for its own sake.
 | Timeout / cancellation | no | no | no |
 | Cross-bitness / WOW64 | no | no | no |
 | ARM64 | no | no | no |
-| Floating-point, SIMD, struct-by-value, variadic | no | no | no |
+| SIMD vectors, `long double`, struct-by-value, variadic | no | no | no |
 | General remote allocation / string marshalling | no | no | no |
 
 Anything outside the matrix returns `memdiver_call::Error::Unsupported` or is
@@ -78,8 +80,10 @@ except for the explicit native-Linux-to-Wine modes below.
 | `RemoteCaller::open_wine` / `new_wine` | yes |
 | `call` with 0–6 arguments | yes |
 | 32-bit arguments and 64-bit stack arguments | yes (`with_wide_arguments`) |
+| `float`/`double` arguments | yes (stack slots) |
 | `cdecl` / `stdcall` / `thiscall` / `fastcall` | yes |
 | `u64` result (`EDX:EAX`) | yes |
+| `float`/`double` result | yes (read from `ST0`; a function that leaves none fails with `CallStatus::NoFloatResult`) |
 | `with_safe_point` | yes; required whenever the thread stop is not already in 32-bit mode |
 | `with_thread` beyond the main thread | no |
 | `call_export` | no; pass the function address |
@@ -93,7 +97,9 @@ except for the explicit native-Linux-to-Wine modes below.
 | `call` with 0–6 arguments | yes (full 64-bit values) |
 | Microsoft x64 convention (`Auto`) | yes; every other convention is refused |
 | `with_wide_arguments` | no; every argument is already 64-bit |
+| `float`/`double` arguments | yes (`XMM0`–`XMM3` by position, then stack slots) |
 | `u64` result (`RAX`) | yes |
+| `float`/`double` result | yes (`XMM0`) |
 | `with_safe_point` | yes; must lie in a 64-bit PE image, and is required whenever the thread stop is not already in PE code |
 | `with_thread` beyond the main thread | no |
 | `call_export` | no; pass the function address |
@@ -112,8 +118,10 @@ refuses the other bitness with `Error::Unsupported`.
 | `Auto` ABI | SysV AMD64 | Microsoft x64 | `cdecl` |
 | `cdecl` / `stdcall` / `thiscall` / `fastcall` | — | — | yes |
 | 64-bit stack arguments (`with_wide_arguments`) | — | — | yes |
+| `float`/`double` arguments (`with_float_arguments`) | `XMM0`–`XMM5` in order | `XMM0`–`XMM3` by position, then stack | stack slots |
+| `float`/`double` return (`with_float_return`) | `XMM0` | `XMM0` | `ST0`, popped |
 | Allocation-free call (safe inside a hook) | yes | yes | yes |
-| Floating-point return, struct-by-value, variadic | no | no | no |
+| SIMD vectors, `long double`, struct-by-value, variadic | no | no | no |
 
 `new` refuses a null address, an address outside an executable region of the
 calling process, and a convention the platform does not have; `call` refuses a
@@ -133,6 +141,37 @@ On a 32-bit target, a 64-bit argument occupies two 32-bit stack slots, low word
 first, and is declared with `CallOptions::with_wide_arguments`. Register
 arguments — the `thiscall` `this` and the two `fastcall` registers — must be
 32-bit; a wide register argument is rejected with `Error::Unsupported`.
+
+### Floating-point arguments and return values
+
+`float` and `double` travel as their IEEE 754 bits in the same `u64` slots.
+Declare them, and the backend places each one where the convention wants it:
+
+```rust
+use memdiver_call::{Address, CallOptions, Float, RemoteCaller};
+
+// double scale(double factor, int count, float bias)
+let options = CallOptions::new()
+    .with_float_arguments(&[(0, Float::F64), (2, Float::F32)])
+    .with_float_return(Float::F64);
+let raw = caller.call(
+    Address::new(scale),
+    &[1.5f64.to_bits(), 3, u64::from(0.25f32.to_bits())],
+    &options,
+)?;
+let result = f64::from_bits(raw);
+```
+
+An `f32` goes in the low 32 bits of its slot (a wider value is refused with
+`Error::InvalidArgument`) and comes back the same way
+(`f32::from_bits(raw as u32)`). On `x86` floating-point arguments are stack
+slots (two for a `double`), `fastcall` gives `ECX`/`EDX` to the first two
+integer arguments and skips floating-point ones, and a `thiscall` `this`
+cannot be floating-point. Microsoft x64 passes arguments 0–3 in the general
+and the vector register of their position, so the backend loads both. SysV
+AMD64 counts integer and floating-point arguments separately and sets `AL` to
+the number of vector registers used. A floating-point result is read from
+`XMM0` on `x86_64` and from `ST0` on `x86`.
 
 ## Calling a Windows process under Wine
 
@@ -217,6 +256,9 @@ useful for tests and simple targets, not for a live game main thread.
   (low word first), as the Microsoft x86 ABI requires. Register arguments (the
   `thiscall` `this` and the two `fastcall` registers) must be 32-bit; a wide
   register argument is rejected. Up to six declared arguments are accepted.
+- A 32-bit call starts on an empty `x87` stack, as the convention requires,
+  even when the safe point is in the middle of an `x87` computation; the
+  thread's own `x87` stack is restored afterwards.
 - On a 64-bit target only the Microsoft x64 convention exists; `with_abi`
   other than `Auto` and `with_wide_arguments` are refused.
 - `call_export` returns `Error::Unsupported`; PE exports are not available to
@@ -301,8 +343,9 @@ Use this only on processes you own or are explicitly authorized to inspect.
 * **Linux `x86`, ARM64, cross-bitness, and WOW64** are unsupported.
 * **Only the main Linux thread** can be selected; any other TID is
   `Unsupported`.
-* **No floating-point, SIMD, struct-by-value, variadic, or C++
-  `thiscall`-on-`x86_64`** argument support.
+* **No SIMD vector, `long double`, struct-by-value, variadic, or C++
+  `thiscall`-on-`x86_64`** argument support. `float` and `double` arguments
+  and returns are supported once declared.
 * **No general remote allocation** or string/struct marshalling.
 * **The call is synchronous** and runs to completion; there is no
   `RemoteCall` handle.
@@ -317,8 +360,8 @@ Use this only on processes you own or are explicitly authorized to inspect.
   point there is refused rather than trusted.
 * **In-process calls**: the caller vouches for the signature, the
   convention, and the calling thread; a wrong declaration is undefined
-  behaviour, exactly as with a transmuted function pointer. No float or
-  struct return, no variadic callee.
+  behaviour, exactly as with a transmuted function pointer. No struct
+  return, no variadic callee.
 * **Stack headroom:** the call frame is placed below the interrupted `RSP` and
   only 4 KiB of mapped stack below it is guaranteed. A callee with a large
   stack frame or deep recursion can reach the guard page and crash the target.
@@ -446,8 +489,10 @@ WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
 
 They spawn a 32-bit Windows fixture under Wine with a spin-loop tick, find the
 PE-hosting process as a child subreaper, and exercise the safe point,
-`cdecl`/`stdcall`/`thiscall`/`fastcall`, pointer arguments, timeout, target
-exit, and serialized concurrent calls.
+`cdecl`/`stdcall`/`thiscall`/`fastcall`, pointer arguments, floating-point
+arguments and `ST0` results (and the report of a missing one), a safe point
+reached with a full `x87` stack, timeout, target exit, and serialized
+concurrent calls.
 
 ### Wine 64-bit tests
 
@@ -462,7 +507,7 @@ cargo test -p memdiver-call-tests --features wine64-tests --test wine64 \
 
 They use the prefix `target/wine64-test-prefix` and cover the register and
 stack arguments (with the shadow space), a full 64-bit return, pointer
-arguments, a call from a stop in PE code without a safe point, the refusal of
+arguments, floating-point arguments by position and an `XMM0` result, a call from a stop in PE code without a safe point, the refusal of
 a stop in Wine's Unix side and of a safe point outside a PE image, the
 convention refusals, timeout, target exit, serialized concurrent calls, and
 the refusal of each constructor for the other bitness.

@@ -2,21 +2,23 @@
 //!
 //! [`LocalFunction`] is the in-process counterpart of the remote caller. It
 //! calls a function at a raw address in the current process, on the calling
-//! thread, with the same argument model: up to six integer or pointer
-//! arguments in `u64` slots and the raw integer return value.
+//! thread, with the same argument model: up to six arguments in `u64` slots
+//! and the raw return value. Arguments are integers or pointers unless
+//! declared floating-point, and the return value is an integer unless a
+//! floating-point return is declared.
 //!
-//! | Host | Conventions | Return value |
-//! |------|-------------|--------------|
-//! | Windows `x86` | `cdecl` (`Auto`), `stdcall`, `thiscall`, `fastcall`; 64-bit stack arguments | `EDX:EAX` |
-//! | Windows `x86_64` | Microsoft x64 (`Auto`) | `RAX` |
-//! | Linux `x86_64` | SysV AMD64 (`Auto`) | `RAX` |
+//! | Host | Conventions | Integer return | Floating-point arguments and return |
+//! |------|-------------|----------------|-------------------------------------|
+//! | Windows `x86` | `cdecl` (`Auto`), `stdcall`, `thiscall`, `fastcall`; 64-bit stack arguments | `EDX:EAX` | stack slots; `ST0` |
+//! | Windows `x86_64` | Microsoft x64 (`Auto`) | `RAX` | `XMM0`-`XMM3` by position, then stack slots; `XMM0` |
+//! | Linux `x86_64` | SysV AMD64 (`Auto`) | `RAX` | `XMM0`-`XMM5` in order; `XMM0` |
 //!
 //! Preparing a function is safe and checks what can be checked once: the
 //! argument count (at compile time), the address (not null, inside the
 //! address space, in an executable region of this process), the convention
-//! for this host, and the 64-bit argument declarations. The call itself is
-//! `unsafe`: the library cannot know the function's real signature or what
-//! it does.
+//! for this host, and the 64-bit and floating-point declarations. The call
+//! itself is `unsafe`: the library cannot know the function's real signature
+//! or what it does.
 //!
 //! Each host has one assembly thunk. It saves the stack pointer in a
 //! callee-saved register, aligns the stack to 16 bytes, places the arguments
@@ -31,7 +33,8 @@ use std::fmt;
 
 use memdiver::{Address, Process, ProcessAccess};
 
-use crate::{Abi, MAX_ARGUMENTS};
+use crate::types::{Classes, InvalidDeclaration};
+use crate::{Abi, Float, MAX_ARGUMENTS};
 
 #[cfg(target_arch = "x86")]
 use crate::x86_args::{self, X86Abi, X86Error};
@@ -55,7 +58,7 @@ use crate::x86_args::{self, X86Abi, X86Error};
 pub struct LocalFunction<const N: usize> {
     address: usize,
     abi: Abi,
-    wide: [bool; N],
+    classes: Classes,
 }
 
 impl<const N: usize> LocalFunction<N> {
@@ -99,7 +102,7 @@ impl<const N: usize> LocalFunction<N> {
         Ok(Self {
             address,
             abi,
-            wide: [false; N],
+            classes: Classes::default(),
         })
     }
 
@@ -108,50 +111,83 @@ impl<const N: usize> LocalFunction<N> {
     /// This applies only to `x86`: each listed argument occupies two 32-bit
     /// stack slots, low-order first, as the Microsoft x86 ABI requires.
     /// Register arguments (the `thiscall` `this`, the two `fastcall`
-    /// arguments) cannot be wide. The list replaces any earlier declaration;
-    /// an empty list is valid on every host and leaves every argument 32-bit.
+    /// arguments) cannot be wide. The list replaces any earlier 64-bit
+    /// declaration and keeps the floating-point ones; an empty list is valid
+    /// on every host and leaves every argument 32-bit.
     ///
     /// # Errors
     ///
     /// Returns [`LocalError::InvalidArgument`] for an index that is not below
-    /// `N` or that is repeated, and [`LocalError::Unsupported`] for a wide
-    /// register argument or any declaration on `x86_64`.
+    /// `N`, that is repeated, or that is declared floating-point, and
+    /// [`LocalError::Unsupported`] for a wide register argument or any
+    /// declaration on `x86_64`.
     pub fn with_wide_arguments(self, indices: &[usize]) -> Result<Self, LocalError> {
-        if indices.is_empty() {
-            return Ok(Self {
-                wide: [false; N],
-                ..self
-            });
-        }
         #[cfg(not(target_arch = "x86"))]
         {
-            Err(LocalError::Unsupported {
-                reason: "64-bit argument declarations only apply to 32-bit x86",
-            })
-        }
-        #[cfg(target_arch = "x86")]
-        {
-            let mut wide = [false; N];
-            for &index in indices {
-                let Some(slot) = wide.get_mut(index) else {
-                    return Err(LocalError::InvalidArgument {
-                        index,
-                        reason: "the wide-argument index is out of range",
-                    });
-                };
-                if *slot {
-                    return Err(LocalError::InvalidArgument {
-                        index,
-                        reason: "the wide-argument index is repeated",
-                    });
-                }
-                *slot = true;
+            if !indices.is_empty() {
+                return Err(LocalError::Unsupported {
+                    reason: "64-bit argument declarations only apply to 32-bit x86",
+                });
             }
-            // A layout of zeros refuses a wide register argument now rather
-            // than at every call.
-            x86_args::build_flags(X86Abi::from(self.abi), &[0; N], &wide).map_err(from_x86)?;
-            Ok(Self { wide, ..self })
         }
+        let classes = self
+            .classes
+            .with_wide(N, indices)
+            .map_err(from_declaration)?;
+        self.declared(classes)
+    }
+
+    /// Declares which arguments are `float` ([`Float::F32`]) or `double`
+    /// ([`Float::F64`]).
+    ///
+    /// A floating-point argument carries its IEEE 754 bits in its slot: an
+    /// `f32` as `u64::from(x.to_bits())`, an `f64` as `x.to_bits()`. Where it
+    /// goes depends on the host: on `x86` an `f32` takes one stack slot and
+    /// an `f64` two, and `fastcall` passes its first two integer arguments in
+    /// `ECX` and `EDX`, skipping floating-point ones; on Windows `x86_64` the
+    /// first four arguments are passed in both the general and the vector
+    /// register of their position; on Linux `x86_64` floating-point
+    /// arguments take `XMM0` and on, in order, and integer ones the integer
+    /// registers. The list replaces any earlier floating-point declaration
+    /// and keeps the 64-bit ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LocalError::InvalidArgument`] for an index that is not below
+    /// `N`, that is repeated, or that is declared 64-bit, and
+    /// [`LocalError::Unsupported`] for a floating-point `thiscall` `this`, or
+    /// for a `fastcall` declaration that moves a 64-bit argument into a
+    /// register.
+    pub fn with_float_arguments(self, floats: &[(usize, Float)]) -> Result<Self, LocalError> {
+        let classes = self
+            .classes
+            .with_floats(N, floats)
+            .map_err(from_declaration)?;
+        self.declared(classes)
+    }
+
+    /// Declares that the function returns `float` or `double`.
+    ///
+    /// [`LocalFunction::call`] then returns the result's IEEE 754 bits, read
+    /// from `XMM0` on `x86_64` and popped from `ST0` on `x86`: an `f32` in
+    /// the low 32 bits (`f32::from_bits(result as u32)`), an `f64` in all 64
+    /// (`f64::from_bits(result)`).
+    #[must_use]
+    pub fn with_float_return(self, float: Float) -> Self {
+        Self {
+            classes: self.classes.with_result(Some(float)),
+            ..self
+        }
+    }
+
+    /// Returns the function with `classes`, once the convention can place
+    /// them.
+    fn declared(self, classes: Classes) -> Result<Self, LocalError> {
+        // A layout of zeros refuses a wide or floating-point register
+        // argument now rather than at every call.
+        #[cfg(target_arch = "x86")]
+        x86_args::build_classes(X86Abi::from(self.abi), &[0; N], &classes).map_err(from_x86)?;
+        Ok(Self { classes, ..self })
     }
 
     /// Returns the function address.
@@ -168,15 +204,16 @@ impl<const N: usize> LocalFunction<N> {
 
     /// Calls the function on the current thread and returns its raw result.
     ///
-    /// The result is `RAX` on `x86_64` and `EDX:EAX` on `x86`. Only the bits
-    /// of the function's declared return type are defined: cast the result
-    /// to that type, as with the remote caller.
+    /// The result is `RAX` on `x86_64` and `EDX:EAX` on `x86`, or the bits of
+    /// a declared floating-point return ([`LocalFunction::with_float_return`]).
+    /// Only the bits of the function's return type are defined: cast the
+    /// result to that type, as with the remote caller.
     ///
     /// # Errors
     ///
-    /// On `x86`, returns [`LocalError::InvalidArgument`] when an argument
-    /// that is not declared wide does not fit in 32 bits. Nothing is called
-    /// then. On `x86_64` the call does not fail.
+    /// Returns [`LocalError::InvalidArgument`] when an `f32` argument does
+    /// not fit in 32 bits, and on `x86` when an integer argument that is not
+    /// declared wide does not. Nothing is called then.
     ///
     /// # Safety
     ///
@@ -184,11 +221,12 @@ impl<const N: usize> LocalFunction<N> {
     /// guarantee all of the following:
     ///
     /// - The address is the entry of a function with the prepared
-    ///   convention that takes exactly `N` integer or pointer arguments,
-    ///   with the declared ones 64-bit, and that returns an integer, a
-    ///   pointer or nothing. A floating-point or by-value struct return is
-    ///   not supported; on `x86` a floating-point return would be left on the
-    ///   x87 stack.
+    ///   convention that takes exactly `N` arguments, integers or pointers
+    ///   except the ones declared 64-bit or floating-point, and that returns
+    ///   what was declared: an integer, a pointer or nothing, or the declared
+    ///   floating-point type. It is not variadic, and it neither takes nor
+    ///   returns a struct by value. A wrong return declaration on `x86`
+    ///   unbalances the `x87` register stack.
     /// - Every argument is valid for that function: each pointer refers to
     ///   memory the function may access as it does, for as long as it does.
     /// - The function's own requirements hold on this thread: the thread it
@@ -200,23 +238,39 @@ impl<const N: usize> LocalFunction<N> {
     pub unsafe fn call(&self, arguments: [u64; N]) -> Result<u64, LocalError> {
         #[cfg(target_arch = "x86")]
         {
-            let layout = x86_args::build_flags(X86Abi::from(self.abi), &arguments, &self.wide)
+            let layout = x86_args::build_classes(X86Abi::from(self.abi), &arguments, &self.classes)
                 .map_err(from_x86)?;
             // SAFETY: the caller guarantees this method's contract for the
             // prepared address and convention; `layout` places these
-            // arguments for that convention.
-            Ok(unsafe { thunk::invoke(self.address, &layout) })
+            // arguments for that convention, and the return kind is the
+            // declared one.
+            Ok(unsafe { thunk::invoke(self.address, &layout, self.classes.result()) })
         }
         #[cfg(target_arch = "x86_64")]
         {
-            let mut slots = [0u64; MAX_ARGUMENTS];
-            for (slot, value) in slots.iter_mut().zip(arguments) {
-                *slot = value;
-            }
-            // SAFETY: the caller guarantees this method's contract for the
-            // prepared address; the convention is the platform default, and
-            // unused argument slots are zero.
-            Ok(unsafe { thunk::invoke(self.address, &slots) })
+            self.classes
+                .check_f32(&arguments)
+                .map_err(from_declaration)?;
+            let vector_result = self.classes.result().is_some();
+            #[cfg(windows)]
+            let raw = {
+                let mut slots = [0u64; MAX_ARGUMENTS];
+                for (slot, value) in slots.iter_mut().zip(arguments) {
+                    *slot = value;
+                }
+                // SAFETY: the caller guarantees this method's contract for
+                // the prepared address; the convention is the platform
+                // default, and unused argument slots are zero.
+                unsafe { thunk::invoke(self.address, &slots, vector_result) }
+            };
+            #[cfg(not(windows))]
+            let raw = {
+                let split = self.classes.sysv(&arguments);
+                // SAFETY: as above; `split` assigns the arguments to the
+                // SysV registers by their declared classes.
+                unsafe { thunk::invoke(self.address, &split, vector_result) }
+            };
+            Ok(self.classes.mask_result(raw))
         }
     }
 }
@@ -325,21 +379,25 @@ fn require_executable(function: Address) -> Result<(), LocalError> {
     }
 }
 
+/// Maps an unusable declaration to the local error.
+fn from_declaration(error: InvalidDeclaration) -> LocalError {
+    LocalError::InvalidArgument {
+        index: error.index,
+        reason: error.reason,
+    }
+}
+
 /// Maps a 32-bit layout failure to the local error.
 #[cfg(target_arch = "x86")]
 fn from_x86(error: X86Error) -> LocalError {
     match error {
-        X86Error::Index(index) => LocalError::InvalidArgument {
-            index,
-            reason: "the wide-argument index is out of range",
-        },
-        X86Error::Duplicate(index) => LocalError::InvalidArgument {
-            index,
-            reason: "the wide-argument index is repeated",
-        },
         X86Error::NarrowValue(index) => LocalError::InvalidArgument {
             index,
             reason: "the value does not fit in a 32-bit argument slot",
+        },
+        X86Error::NarrowFloat(index) => from_declaration(crate::types::f32_too_wide(index)),
+        X86Error::FloatRegister => LocalError::Unsupported {
+            reason: "the thiscall `this` argument must be an integer or a pointer",
         },
         X86Error::Count(index) => LocalError::InvalidArgument {
             index,
@@ -357,9 +415,18 @@ mod thunk {
     use core::arch::asm;
     use core::mem::offset_of;
 
+    use crate::Float;
     use crate::x86_args::{MAX_STACK_SLOTS, X86Layout};
 
-    /// What the thunk reads, at fixed offsets.
+    /// `Frame::kind` for an integer return.
+    const INTEGER: u32 = 0;
+    /// `Frame::kind` for a `float` return.
+    const F32: u32 = 1;
+    /// `Frame::kind` for a `double` return.
+    const F64: u32 = 2;
+
+    /// What the thunk reads, and the floating-point result it writes, at
+    /// fixed offsets.
     #[repr(C)]
     struct Frame {
         function: u32,
@@ -368,6 +435,8 @@ mod thunk {
         count: u32,
         padding: u32,
         stack: [u32; MAX_STACK_SLOTS],
+        kind: u32,
+        float: [u32; 2],
     }
 
     // The assembly below addresses these fields by offset.
@@ -378,15 +447,20 @@ mod thunk {
         assert!(offset_of!(Frame, count) == 12);
         assert!(offset_of!(Frame, padding) == 16);
         assert!(offset_of!(Frame, stack) == 20);
+        assert!(MAX_STACK_SLOTS == 12);
+        assert!(offset_of!(Frame, kind) == 68);
+        assert!(offset_of!(Frame, float) == 72);
+        assert!(INTEGER == 0 && F32 == 1 && F64 == 2);
     };
 
-    /// Calls `function` with `layout` and returns `EDX:EAX`.
+    /// Calls `function` with `layout` and returns `EDX:EAX`, or the bits of
+    /// the `result` popped from `ST0`.
     ///
     /// # Safety
     ///
-    /// The contract of [`super::LocalFunction::call`] holds for `function`
-    /// and the arguments `layout` places.
-    pub(super) unsafe fn invoke(function: usize, layout: &X86Layout) -> u64 {
+    /// The contract of [`super::LocalFunction::call`] holds for `function`,
+    /// the arguments `layout` places, and the return type `result`.
+    pub(super) unsafe fn invoke(function: usize, layout: &X86Layout, result: Option<Float>) -> u64 {
         let stack = layout.stack();
         let count = stack.len();
         let mut frame = Frame {
@@ -398,6 +472,12 @@ mod thunk {
             // aligned again once the arguments are pushed.
             padding: ((4 - count % 4) % 4 * 4) as u32,
             stack: [0; MAX_STACK_SLOTS],
+            kind: match result {
+                None => INTEGER,
+                Some(Float::F32) => F32,
+                Some(Float::F64) => F64,
+            },
+            float: [0; 2],
         };
         for (slot, value) in frame.stack.iter_mut().zip(stack) {
             *slot = *value;
@@ -405,13 +485,17 @@ mod thunk {
         let low: u32;
         let high: u32;
         // SAFETY: the caller guarantees the function contract. The thunk
-        // saves ESP in EDI, which every x86 convention preserves across the
-        // call, and restores it afterwards, so caller- and callee-cleanup
-        // conventions leave ESP as it was. The pushes stay below the stack
-        // pointer the block was entered with; `frame` lives above it. EAX
-        // holds the frame pointer until the call reads the target from it.
+        // saves ESP in EDI and the frame pointer in EBX, which every x86
+        // convention preserves across the call, and restores ESP afterwards,
+        // so caller- and callee-cleanup conventions leave ESP as it was. The
+        // pushes stay below the stack pointer the block was entered with;
+        // `frame` lives above it. EAX holds the frame pointer until the call
+        // reads the target from it. A floating-point result is popped from
+        // ST0 into `frame.float`, which leaves the x87 stack empty again;
+        // the block writes no other memory.
         unsafe {
             asm!(
+                "mov ebx, eax",
                 "mov edi, esp",
                 "and esp, -16",
                 "sub esp, dword ptr [eax + 16]",
@@ -427,17 +511,32 @@ mod thunk {
                 "mov edx, dword ptr [eax + 8]",
                 "call dword ptr [eax]",
                 "mov esp, edi",
-                inout("eax") &raw const frame => low,
+                "mov ecx, dword ptr [ebx + 68]",
+                "cmp ecx, 1",
+                "je 4f",
+                "cmp ecx, 2",
+                "jne 5f",
+                "fstp qword ptr [ebx + 72]",
+                "jmp 5f",
+                "4:",
+                "fstp dword ptr [ebx + 72]",
+                "5:",
+                inout("eax") &raw mut frame => low,
                 lateout("edx") high,
+                out("ebx") _,
                 out("edi") _,
                 clobber_abi("C"),
             );
         }
-        (u64::from(high) << 32) | u64::from(low)
+        match result {
+            None => (u64::from(high) << 32) | u64::from(low),
+            Some(Float::F32) => u64::from(frame.float[0]),
+            Some(Float::F64) => (u64::from(frame.float[1]) << 32) | u64::from(frame.float[0]),
+        }
     }
 }
 
-/// The 64-bit thunk: the platform convention with six register or stack
+/// The 64-bit thunks: the platform convention with six register or stack
 /// arguments.
 #[cfg(target_arch = "x86_64")]
 mod thunk {
@@ -445,8 +544,11 @@ mod thunk {
     use core::mem::offset_of;
 
     use crate::MAX_ARGUMENTS;
+    #[cfg(not(windows))]
+    use crate::types::SysV;
 
-    /// What the thunk reads, at fixed offsets.
+    /// What the Microsoft x64 thunk reads, at fixed offsets.
+    #[cfg(windows)]
     #[repr(C)]
     struct Frame {
         function: u64,
@@ -454,32 +556,41 @@ mod thunk {
     }
 
     // The assembly below addresses these fields by offset.
+    #[cfg(windows)]
     const _: () = {
         assert!(offset_of!(Frame, function) == 0);
         assert!(offset_of!(Frame, arguments) == 8);
         assert!(MAX_ARGUMENTS == 6);
     };
 
-    /// Calls `function` with six argument slots and returns `RAX`.
+    /// Calls `function` with six argument slots and returns `RAX`, or the
+    /// low 64 bits of `XMM0` when `vector_result` is set.
     ///
     /// # Safety
     ///
     /// The contract of [`super::LocalFunction::call`] holds for `function`
     /// and `arguments`.
-    pub(super) unsafe fn invoke(function: usize, arguments: &[u64; MAX_ARGUMENTS]) -> u64 {
+    #[cfg(windows)]
+    pub(super) unsafe fn invoke(
+        function: usize,
+        arguments: &[u64; MAX_ARGUMENTS],
+        vector_result: bool,
+    ) -> u64 {
         let frame = Frame {
             function: function as u64,
             arguments: *arguments,
         };
-        let result: u64;
+        let integer: u64;
+        let vector: u64;
         // SAFETY: the caller guarantees the function contract. The thunk
-        // saves RSP in R12, which both conventions preserve across the call,
+        // saves RSP in R12, which the convention preserves across the call,
         // aligns RSP to 16 bytes for the call, and restores it afterwards.
-        // Microsoft x64: four register arguments, 32 bytes of shadow space,
-        // then arguments 5 and 6 on the stack; all of it below the stack
-        // pointer the block was entered with. R11 holds the frame pointer
-        // until the call reads the target from it.
-        #[cfg(windows)]
+        // Four register arguments, each in both its general and its vector
+        // register so that an integer and a floating-point parameter both
+        // find it, 32 bytes of shadow space, then arguments 5 and 6 on the
+        // stack; all of it below the stack pointer the block was entered
+        // with. R11 holds the frame pointer until the call reads the target
+        // from it.
         unsafe {
             asm!(
                 "mov r12, rsp",
@@ -493,18 +604,68 @@ mod thunk {
                 "mov rdx, qword ptr [r11 + 16]",
                 "mov r8, qword ptr [r11 + 24]",
                 "mov r9, qword ptr [r11 + 32]",
+                "movq xmm0, rcx",
+                "movq xmm1, rdx",
+                "movq xmm2, r8",
+                "movq xmm3, r9",
                 "call qword ptr [r11]",
                 "mov rsp, r12",
                 in("r11") &raw const frame,
-                lateout("rax") result,
+                lateout("rax") integer,
+                lateout("xmm0") vector,
                 out("r12") _,
                 clobber_abi("C"),
             );
         }
-        // SAFETY: as above. SysV AMD64: six register arguments and AL = 0
-        // (no vector registers) for a variadic callee. The block is not
-        // `nostack`, so the compiler keeps nothing in the red zone across it.
-        #[cfg(not(windows))]
+        if vector_result { vector } else { integer }
+    }
+
+    /// What the SysV AMD64 thunk reads, at fixed offsets.
+    #[cfg(not(windows))]
+    #[repr(C)]
+    struct Frame {
+        function: u64,
+        integers: [u64; MAX_ARGUMENTS],
+        vectors: [u64; MAX_ARGUMENTS],
+        count: u64,
+    }
+
+    // The assembly below addresses these fields by offset.
+    #[cfg(not(windows))]
+    const _: () = {
+        assert!(offset_of!(Frame, function) == 0);
+        assert!(offset_of!(Frame, integers) == 8);
+        assert!(offset_of!(Frame, vectors) == 56);
+        assert!(offset_of!(Frame, count) == 104);
+        assert!(MAX_ARGUMENTS == 6);
+    };
+
+    /// Calls `function` with the SysV register assignment `split` and
+    /// returns `RAX`, or the low 64 bits of `XMM0` when `vector_result` is
+    /// set.
+    ///
+    /// # Safety
+    ///
+    /// The contract of [`super::LocalFunction::call`] holds for `function`
+    /// and the arguments `split` assigns.
+    #[cfg(not(windows))]
+    pub(super) unsafe fn invoke(function: usize, split: &SysV, vector_result: bool) -> u64 {
+        let frame = Frame {
+            function: function as u64,
+            integers: split.integers,
+            vectors: split.xmm,
+            count: split.vectors as u64,
+        };
+        let integer: u64;
+        let vector: u64;
+        // SAFETY: the caller guarantees the function contract. The thunk
+        // saves RSP in R12, which the convention preserves across the call,
+        // aligns RSP to 16 bytes for the call, and restores it afterwards.
+        // Six integer and six vector registers, and AL holding the number of
+        // vector registers used, as a variadic callee needs. The block is
+        // not `nostack`, so the compiler keeps nothing in the red zone
+        // across it. R11 holds the frame pointer until the call reads the
+        // target from it.
         unsafe {
             asm!(
                 "mov r12, rsp",
@@ -515,16 +676,23 @@ mod thunk {
                 "mov rcx, qword ptr [r11 + 32]",
                 "mov r8, qword ptr [r11 + 40]",
                 "mov r9, qword ptr [r11 + 48]",
-                "xor eax, eax",
+                "movq xmm0, qword ptr [r11 + 56]",
+                "movq xmm1, qword ptr [r11 + 64]",
+                "movq xmm2, qword ptr [r11 + 72]",
+                "movq xmm3, qword ptr [r11 + 80]",
+                "movq xmm4, qword ptr [r11 + 88]",
+                "movq xmm5, qword ptr [r11 + 96]",
+                "mov rax, qword ptr [r11 + 104]",
                 "call qword ptr [r11]",
                 "mov rsp, r12",
                 in("r11") &raw const frame,
-                lateout("rax") result,
+                lateout("rax") integer,
+                lateout("xmm0") vector,
                 out("r12") _,
                 clobber_abi("C"),
             );
         }
-        result
+        if vector_result { vector } else { integer }
     }
 }
 

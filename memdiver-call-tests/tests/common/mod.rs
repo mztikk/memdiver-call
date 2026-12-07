@@ -31,6 +31,11 @@ pub(crate) struct Fixture {
     pub(crate) exit_thread: u64,
     /// Address of the fixture's scratch buffer.
     pub(crate) buffer: u64,
+    /// Address of `fixture_fmix`: mixed `f64`/`f32`/integer arguments, an
+    /// `f64` return.
+    pub(crate) fmix: u64,
+    /// Address of `fixture_fhalf`: an `f32` argument and return.
+    pub(crate) fhalf: u64,
     /// File name of the fixture module, for `call_export`.
     pub(crate) module: String,
     /// Address of `fixture_stdcall_add` (Windows `x86` only).
@@ -54,6 +59,15 @@ pub(crate) struct Fixture {
     /// Address of `fixture_thiscall64` (Windows `x86` only).
     #[cfg(all(windows, target_arch = "x86"))]
     pub(crate) thiscall64: u64,
+    /// Address of `fixture_fastcall_float` (Windows `x86` only).
+    #[cfg(all(windows, target_arch = "x86"))]
+    pub(crate) fastcall_float: u64,
+    /// Address of `fixture_thiscall_float` (Windows `x86` only).
+    #[cfg(all(windows, target_arch = "x86"))]
+    pub(crate) thiscall_float: u64,
+    /// Address of `fixture_stdcall_float` (Windows `x86` only).
+    #[cfg(all(windows, target_arch = "x86"))]
+    pub(crate) stdcall_float: u64,
 }
 
 impl Fixture {
@@ -126,6 +140,8 @@ impl Fixture {
             #[cfg(windows)]
             exit_thread: number("exit_thread"),
             buffer: number("buffer"),
+            fmix: number("fmix"),
+            fhalf: number("fhalf"),
             module,
             #[cfg(all(windows, target_arch = "x86"))]
             stdcall: number("stdcall"),
@@ -141,6 +157,12 @@ impl Fixture {
             stdcall64: number("stdcall64"),
             #[cfg(all(windows, target_arch = "x86"))]
             thiscall64: number("thiscall64"),
+            #[cfg(all(windows, target_arch = "x86"))]
+            fastcall_float: number("ffast"),
+            #[cfg(all(windows, target_arch = "x86"))]
+            thiscall_float: number("fthis"),
+            #[cfg(all(windows, target_arch = "x86"))]
+            stdcall_float: number("fstd"),
         };
         assert_eq!(fixture.pid(), pid, "Child::id must match the printed pid");
         fixture

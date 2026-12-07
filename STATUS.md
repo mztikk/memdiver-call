@@ -1,9 +1,9 @@
 # Extraction status
 
-- Previous pushed commit: `534de1e`
-  (`call: move to memdiver 0.5 and release the 0.5.0 crates`).
-- Previous review task: `call-memdiver-05`.
-- Current task: `call-local-wine64` (DL-014) adds in-process calls (`memdiver_call::local`, `x86` in four conventions and `x86_64`) and a native Linux caller into a 64-bit Windows PE under Wine (`RemoteCaller::open_wine64`), and releases `memdiver-call` and `memdiver-call-sys` as 0.5.1. The inject crates stay 0.5.0. Publishing follows the approved, pushed commit under the owner authorization in DL-014 item 7. Owner follow-up (DL-013 item 6) is still open: the CI MSRV job pins Rust 1.85 and needs 1.92.
+- Previous pushed commit: `cdee180`
+  (`call: add in-process calls and 64-bit Wine targets for 0.5.1`).
+- Previous review task: `call-local-wine64`.
+- Current task: `call-float-args` (DL-015) adds `float`/`double` arguments and return values to every path (native Linux, Windows `x86` and `x86_64`, Wine 32- and 64-bit, in-process) for the 0.5.1 release of `memdiver-call` and `memdiver-call-sys`, which is not yet published. The inject crates stay 0.5.0. Publishing follows the approved, pushed commit under the owner authorization in DL-014 item 7 (DL-015 item 7). Owner follow-up (DL-013 item 6) is still open: the CI MSRV job pins Rust 1.85 and needs 1.92.
 - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),

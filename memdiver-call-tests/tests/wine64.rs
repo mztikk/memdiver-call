@@ -27,13 +27,40 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use memdiver::{Address, Process, ProcessAccess};
-use memdiver_call::{CallAbi, CallOptions, Error, RemoteCaller, TargetKind};
+use memdiver_call::{CallAbi, CallOptions, Error, Float, RemoteCaller, TargetKind};
 
 /// Value returned by the fixture's `fixture_ping`.
 const PING_VALUE: u64 = 0x5049_4E47;
 
 /// A value only a full 64-bit argument and return carry intact.
 const WIDE: u64 = 0x1122_3344_5566_7788;
+
+/// Arguments of `fixture_fmix(1.5, 2, 0.25, 3, 8.0, -0.5)` as slot bits.
+fn fmix_arguments() -> [u64; 6] {
+    [
+        1.5f64.to_bits(),
+        2,
+        u64::from(0.25f32.to_bits()),
+        3,
+        8.0f64.to_bits(),
+        u64::from((-0.5f32).to_bits()),
+    ]
+}
+
+/// Declares `fixture_fmix`'s floating-point arguments and `double` return.
+fn with_fmix(options: CallOptions) -> CallOptions {
+    options
+        .with_float_arguments(&[
+            (0, Float::F64),
+            (2, Float::F32),
+            (4, Float::F64),
+            (5, Float::F32),
+        ])
+        .with_float_return(Float::F64)
+}
+
+/// What `fixture_fmix` returns for [`fmix_arguments`].
+const FMIX_RESULT: f64 = 36.75;
 
 /// Serializes Wine fixtures: one prefix, one fixture process at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -112,6 +139,8 @@ struct WineFixture {
     exit: u64,
     buffer: u64,
     tick: u64,
+    fmix: u64,
+    fhalf: u64,
 }
 
 impl WineFixture {
@@ -197,6 +226,8 @@ impl WineFixture {
             exit: number(&fields, "exit"),
             buffer: number(&fields, "buffer"),
             tick: number(&fields, "tick"),
+            fmix: number(&fields, "fmix"),
+            fhalf: number(&fields, "fhalf"),
         }
     }
 
@@ -414,6 +445,43 @@ fn calls_with_a_safe_point_pass_registers_and_the_stack() {
             )
             .expect("mix stack"),
         (5u64 << 40) + (6u64 << 41)
+    );
+}
+
+#[test]
+fn floating_point_arguments_use_xmm_by_position_and_return_in_xmm0() {
+    let fixture = WineFixture::spawn(Mode::Spin);
+    let caller = fixture.open();
+    // Arguments 0 and 2 in XMM0 and XMM2, 1 and 3 in RDX and R9, and the
+    // `double` 4 and the `float` 5 as stack slots above the shadow space.
+    let result = caller
+        .call(
+            Address::new(fixture.fmix),
+            &fmix_arguments(),
+            &with_fmix(fixture.options()),
+        )
+        .expect("fmix");
+    assert_eq!(f64::from_bits(result), FMIX_RESULT);
+
+    let options = fixture
+        .options()
+        .with_float_arguments(&[(0, Float::F32)])
+        .with_float_return(Float::F32);
+    let half = caller
+        .call(
+            Address::new(fixture.fhalf),
+            &[u64::from(5.0f32.to_bits())],
+            &options,
+        )
+        .expect("fhalf");
+    assert_eq!(half >> 32, 0, "an f32 result has only its low 32 bits");
+    assert_eq!(f32::from_bits(half as u32), 2.5);
+    // The thread's own state was restored: an integer call still works.
+    assert_eq!(
+        caller
+            .call(Address::new(fixture.ping), &[], &fixture.options())
+            .expect("ping"),
+        PING_VALUE
     );
 }
 
