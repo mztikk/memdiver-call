@@ -7,7 +7,7 @@ use memdiver::{Address, PointerWidth, Process, RegionMap};
 use memdiver_call_sys::{CallOutcome, MAX_ARGUMENTS, SysError};
 
 use crate::error::{Error, PlatformError, status_from_sys};
-use crate::options::{CallAbi, CallOptions};
+use crate::options::CallOptions;
 
 /// What kind of target a [`RemoteCaller`] is bound to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,20 @@ pub enum TargetKind {
     /// This target kind is only produced by [`RemoteCaller::open_wine`] and
     /// [`RemoteCaller::new_wine`].
     Wine32,
+    /// A 64-bit Windows PE hosted by Wine, called from a native Linux
+    /// `x86_64` process with the Microsoft x64 convention.
+    ///
+    /// This target kind is only produced by [`RemoteCaller::open_wine64`] and
+    /// [`RemoteCaller::new_wine64`].
+    Wine64,
+}
+
+impl TargetKind {
+    /// Returns `true` for a Windows PE hosted by Wine, 32- or 64-bit.
+    #[must_use]
+    pub fn is_wine(self) -> bool {
+        matches!(self, Self::Wine32 | Self::Wine64)
+    }
 }
 
 /// A pinned target process plus the execution resource needed to call into it.
@@ -32,8 +46,9 @@ pub enum TargetKind {
 /// each call attaches to the main thread, runs, restores the thread state, and
 /// detaches.
 ///
-/// [`RemoteCaller::open_wine`] targets a 32-bit Windows PE hosted by Wine from
-/// a native Linux `x86_64` caller. The target must be the process that hosts
+/// [`RemoteCaller::open_wine`] targets a 32-bit and
+/// [`RemoteCaller::open_wine64`] a 64-bit Windows PE hosted by Wine from a
+/// native Linux `x86_64` caller. The target must be the process that hosts
 /// the PE (the one whose command line is the PE path), not the `wine`
 /// launcher. Wine may reparent that process, so a caller that spawns Wine
 /// should set `PR_SET_CHILD_SUBREAPER` to keep it traceable under Yama.
@@ -63,9 +78,9 @@ pub struct RemoteCaller {
     execution: memdiver_call_sys::Execution,
     serialization: Mutex<()>,
     kind: TargetKind,
-    /// PE main-module load address, for the Wine 32-bit backend only.
+    /// The PE main module, for the Wine backends only.
     #[cfg(target_os = "linux")]
-    wine_base: Option<u64>,
+    wine: Option<memdiver_call_sys::wine::WineTarget>,
 }
 
 impl RemoteCaller {
@@ -100,7 +115,10 @@ impl RemoteCaller {
         adopt(process)
     }
 
-    /// Opens the process that hosts a 32-bit Windows PE under Wine.
+    /// Opens the process that hosts a 32-bit Windows PE under Wine
+    /// ([`TargetKind::Wine32`]).
+    ///
+    /// A 64-bit PE is refused; open it with [`RemoteCaller::open_wine64`].
     ///
     /// `pid` must be the Linux PID of the PE-hosting process, not the `wine`
     /// launcher. The caller must be able to `ptrace` that process: under Yama
@@ -116,7 +134,7 @@ impl RemoteCaller {
     /// [`Error::Unsupported`] when the target is not a 32-bit PE under Wine or
     /// the host is not Linux, and [`Error::Memory`] when detection fails.
     pub fn open_wine(pid: u32) -> Result<Self, Error> {
-        open_wine_pinned(pid)
+        open_wine_pinned(pid, TargetKind::Wine32)
     }
 
     /// Adopts an existing writable handle for a 32-bit Windows PE under Wine.
@@ -129,7 +147,39 @@ impl RemoteCaller {
     /// [`Error::Unsupported`] when the target is not a 32-bit PE under Wine or
     /// the host is not Linux.
     pub fn new_wine(process: Process) -> Result<Self, Error> {
-        adopt_wine(process)
+        adopt_wine(process, TargetKind::Wine32)
+    }
+
+    /// Opens the process that hosts a 64-bit Windows PE under Wine
+    /// ([`TargetKind::Wine64`]).
+    ///
+    /// Calls use the Microsoft x64 convention ([`CallAbi::Auto`](crate::CallAbi::Auto)
+    /// only) and need a safe point in PE code unless the main thread is
+    /// already stopped there; see [`CallOptions::with_safe_point`]. A 32-bit
+    /// PE is refused; open it with [`RemoteCaller::open_wine`]. The process
+    /// requirements are those of [`RemoteCaller::open_wine`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Open`] when the memory handle cannot be opened,
+    /// [`Error::TargetExited`] when the target is not alive,
+    /// [`Error::Unsupported`] when the target is not a 64-bit PE under Wine or
+    /// the host is not Linux, and [`Error::Memory`] when detection fails.
+    pub fn open_wine64(pid: u32) -> Result<Self, Error> {
+        open_wine_pinned(pid, TargetKind::Wine64)
+    }
+
+    /// Adopts an existing writable handle for a 64-bit Windows PE under Wine.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ReadOnly`] before any operating-system call when the
+    /// handle is read-only, [`Error::TargetExited`] when the target is gone,
+    /// [`Error::Memory`] when region inspection fails, and
+    /// [`Error::Unsupported`] when the target is not a 64-bit PE under Wine or
+    /// the host is not Linux.
+    pub fn new_wine64(process: Process) -> Result<Self, Error> {
+        adopt_wine(process, TargetKind::Wine64)
     }
 
     /// Returns what kind of target this caller is bound to.
@@ -138,16 +188,18 @@ impl RemoteCaller {
         self.kind
     }
 
-    /// Returns the load address of the 32-bit PE main module.
+    /// Returns the load address of the Wine PE main module.
     ///
     /// This is `Some` only for a caller created with
-    /// [`RemoteCaller::open_wine`]/[`RemoteCaller::new_wine`]; it is always
-    /// `None` for other targets.
+    /// [`RemoteCaller::open_wine`], [`RemoteCaller::new_wine`],
+    /// [`RemoteCaller::open_wine64`] or [`RemoteCaller::new_wine64`]; it is
+    /// always `None` for other targets.
     #[must_use]
     pub fn wine_module_base(&self) -> Option<u64> {
         #[cfg(target_os = "linux")]
         {
-            self.wine_base
+            self.wine
+                .map(memdiver_call_sys::wine::WineTarget::module_base)
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -222,7 +274,7 @@ impl RemoteCaller {
     /// The export is rejected before the call when it is not in an executable
     /// live region.
     ///
-    /// PE exports are not available for a Wine 32-bit target: `memdiver`
+    /// PE exports are not available for a Wine target: `memdiver`
     /// resolves ELF exports on a native Linux host, and the PE is not an ELF
     /// module. Pass the function address to [`RemoteCaller::call`] instead.
     ///
@@ -231,8 +283,8 @@ impl RemoteCaller {
     /// Returns [`Error::ExportNotFound`] when the module is loaded but does not
     /// export the name, [`Error::Memory`] when resolution itself fails, and the
     /// same errors as [`RemoteCaller::call`]. In particular, a data export
-    /// returns [`Error::InvalidAddress`]. On a Wine 32-bit target this method
-    /// always returns [`Error::Unsupported`].
+    /// returns [`Error::InvalidAddress`]. On a Wine target this method always
+    /// returns [`Error::Unsupported`].
     pub fn call_export(
         &self,
         module: &str,
@@ -240,7 +292,7 @@ impl RemoteCaller {
         args: &[u64],
         options: &CallOptions,
     ) -> Result<u64, Error> {
-        if self.kind == TargetKind::Wine32 {
+        if self.kind.is_wine() {
             return Err(Error::Unsupported {
                 operation: "call_export",
                 reason: "PE exports cannot be resolved from a native Linux caller; pass the function address",
@@ -277,7 +329,8 @@ impl RemoteCaller {
         let regions = self.region_map()?;
         match self.kind {
             TargetKind::Wine32 => self.validate_wine32(function, args, options, &regions),
-            _ => self.validate_native(function, args, options, &regions),
+            TargetKind::Wine64 => self.validate_wine64(function, options, &regions),
+            TargetKind::Native => self.validate_native(function, args, options, &regions),
         }
     }
 
@@ -293,7 +346,7 @@ impl RemoteCaller {
         if options.safe_point().is_some() {
             return Err(Error::Unsupported {
                 operation: "call",
-                reason: "safe points only apply to Wine 32-bit targets",
+                reason: "safe points only apply to Wine targets",
             });
         }
         validate_abi(options, self.process.pid())?;
@@ -394,6 +447,62 @@ impl RemoteCaller {
         self.require_executable(regions, function)
     }
 
+    /// Validation for a 64-bit Windows PE under Wine.
+    ///
+    /// The Microsoft x64 convention passes every argument as a full 64-bit
+    /// value, so there are no wide declarations and no narrowing check; the
+    /// argument count is checked for every target kind. The backend
+    /// additionally refuses a safe point outside a 64-bit PE image.
+    fn validate_wine64(
+        &self,
+        function: Address,
+        options: &CallOptions,
+        regions: &RegionMap,
+    ) -> Result<(), Error> {
+        if function.is_null() {
+            return Err(Error::InvalidAddress {
+                address: function,
+                reason: "the null address is not callable",
+            });
+        }
+        if options.abi() != crate::options::CallAbi::Auto {
+            return Err(Error::Unsupported {
+                operation: "call",
+                reason: "a 64-bit Wine target uses the Microsoft x64 convention (Auto) only",
+            });
+        }
+        if !options.wide_arguments().is_empty() {
+            return Err(Error::Unsupported {
+                operation: "call",
+                reason: "64-bit argument specifications only apply to 32-bit x86 targets",
+            });
+        }
+        if let Some(tid) = options.thread()
+            && tid != self.process.pid()
+        {
+            return Err(Error::Unsupported {
+                operation: "call",
+                reason: "only the main thread (TID == PID) is supported",
+            });
+        }
+        if let Some(safe_point) = options.safe_point() {
+            if safe_point.is_null() {
+                return Err(Error::InvalidAddress {
+                    address: safe_point,
+                    reason: "the null address is not a safe point",
+                });
+            }
+            if safe_point == function {
+                return Err(Error::InvalidArgument {
+                    index: 0,
+                    reason: "the safe point must differ from the function address",
+                });
+            }
+            self.require_executable(regions, safe_point)?;
+        }
+        self.require_executable(regions, function)
+    }
+
     /// Snapshots the target's regions once for this call.
     fn region_map(&self) -> Result<RegionMap, Error> {
         self.process.region_map().map_err(|source| Error::Memory {
@@ -474,7 +583,7 @@ fn open_pinned(pid: u32) -> Result<RemoteCaller, Error> {
         process,
         serialization: Mutex::new(()),
         kind: TargetKind::Native,
-        wine_base: None,
+        wine: None,
     })
 }
 
@@ -524,30 +633,36 @@ fn adopt(process: Process) -> Result<RemoteCaller, Error> {
         process,
         serialization: Mutex::new(()),
         kind: TargetKind::Native,
-        wine_base: None,
+        wine: None,
     })
 }
 
-/// Opens the PE-hosting process of a 32-bit Windows target under Wine.
+/// Opens the PE-hosting process of a Windows target under Wine; `kind` is
+/// [`TargetKind::Wine32`] or [`TargetKind::Wine64`].
 #[cfg(target_os = "linux")]
-fn open_wine_pinned(pid: u32) -> Result<RemoteCaller, Error> {
+fn open_wine_pinned(pid: u32, kind: TargetKind) -> Result<RemoteCaller, Error> {
     let process = Process::open(pid).map_err(|source| map_process_open(source, pid))?;
-    adopt_wine(process)
+    adopt_wine(process, kind)
 }
 
-/// Wine 32-bit targets are only reachable from a native Linux host.
+/// Wine targets are only reachable from a native Linux host.
 #[cfg(not(target_os = "linux"))]
-fn open_wine_pinned(pid: u32) -> Result<RemoteCaller, Error> {
+fn open_wine_pinned(pid: u32, kind: TargetKind) -> Result<RemoteCaller, Error> {
     let _ = pid;
     Err(Error::Unsupported {
-        operation: "RemoteCaller::open_wine",
+        operation: if kind == TargetKind::Wine64 {
+            "RemoteCaller::open_wine64"
+        } else {
+            "RemoteCaller::open_wine"
+        },
         reason: "Wine targets are only supported from a native Linux host",
     })
 }
 
-/// Adopts a writable handle for a 32-bit Windows PE under Wine.
+/// Adopts a writable handle for a Windows PE under Wine; `kind` is
+/// [`TargetKind::Wine32`] or [`TargetKind::Wine64`].
 #[cfg(target_os = "linux")]
-fn adopt_wine(process: Process) -> Result<RemoteCaller, Error> {
+fn adopt_wine(process: Process, kind: TargetKind) -> Result<RemoteCaller, Error> {
     if !process.is_writable() {
         return Err(Error::ReadOnly);
     }
@@ -555,22 +670,31 @@ fn adopt_wine(process: Process) -> Result<RemoteCaller, Error> {
     if !process.is_alive() {
         return Err(Error::TargetExited { pid });
     }
-    let target =
-        memdiver_call_sys::wine32::detect(&process).map_err(|error| map_wine_error(error, pid))?;
+    let bitness = if kind == TargetKind::Wine64 {
+        memdiver_call_sys::wine::WineBitness::Bits64
+    } else {
+        memdiver_call_sys::wine::WineBitness::Bits32
+    };
+    let target = memdiver_call_sys::wine::detect(&process, bitness)
+        .map_err(|error| map_wine_error(error, pid))?;
     Ok(RemoteCaller {
         process,
         serialization: Mutex::new(()),
-        kind: TargetKind::Wine32,
-        wine_base: Some(target.module_base()),
+        kind,
+        wine: Some(target),
     })
 }
 
-/// Wine 32-bit targets are only reachable from a native Linux host.
+/// Wine targets are only reachable from a native Linux host.
 #[cfg(not(target_os = "linux"))]
-fn adopt_wine(process: Process) -> Result<RemoteCaller, Error> {
+fn adopt_wine(process: Process, kind: TargetKind) -> Result<RemoteCaller, Error> {
     let _ = process;
     Err(Error::Unsupported {
-        operation: "RemoteCaller::new_wine",
+        operation: if kind == TargetKind::Wine64 {
+            "RemoteCaller::new_wine64"
+        } else {
+            "RemoteCaller::new_wine"
+        },
         reason: "Wine targets are only supported from a native Linux host",
     })
 }
@@ -583,7 +707,7 @@ fn call_pinned(
     args: &[u64],
     options: &CallOptions,
 ) -> Result<u64, Error> {
-    if caller.kind == TargetKind::Wine32 {
+    if caller.kind.is_wine() {
         return Err(Error::Unsupported {
             operation: "call",
             reason: "Wine targets are only supported from a native Linux host",
@@ -595,7 +719,7 @@ fn call_pinned(
         &caller.process,
         function.get(),
         args,
-        sys_abi(options.abi()),
+        options.abi().into(),
         options.wide_arguments(),
     );
     finish(function, pid, outcome)
@@ -609,9 +733,9 @@ fn call_pinned(
     args: &[u64],
     options: &CallOptions,
 ) -> Result<u64, Error> {
-    match caller.kind {
-        TargetKind::Wine32 => wine32_call(caller, function, args, options),
-        _ => native_call(caller, function, args, options),
+    match caller.wine {
+        Some(target) => wine_call(caller, target, function, args, options),
+        None => native_call(caller, function, args, options),
     }
 }
 
@@ -635,10 +759,11 @@ fn native_call(
     finish(function, pid, outcome)
 }
 
-/// Runs a validated call on a 32-bit Windows PE under Wine.
+/// Runs a validated call on a Windows PE under Wine, 32- or 64-bit.
 #[cfg(target_os = "linux")]
-fn wine32_call(
+fn wine_call(
     caller: &RemoteCaller,
+    target: memdiver_call_sys::wine::WineTarget,
     function: Address,
     args: &[u64],
     options: &CallOptions,
@@ -646,31 +771,20 @@ fn wine32_call(
     let pid = caller.process.pid();
     let tid = options.thread().unwrap_or(pid);
     let attached =
-        memdiver_call_sys::wine32::attach(pid, tid).map_err(|error| map_open(error, pid))?;
+        memdiver_call_sys::wine::attach(pid, tid).map_err(|error| map_open(error, pid))?;
     if !caller.process.is_alive() {
         return Err(detach_after(attached, Error::TargetExited { pid }, pid));
     }
-    let spec = memdiver_call_sys::wine32::CallSpec {
+    let spec = memdiver_call_sys::wine::CallSpec {
         function: function.get(),
         args,
-        abi: sys_abi(options.abi()),
+        abi: options.abi().into(),
         wide_arguments: options.wide_arguments(),
         safe_point: options.safe_point().map(Address::get),
         timeout: options.safe_point_timeout(),
     };
-    let outcome = attached.call(&caller.process, &spec);
+    let outcome = attached.call(&caller.process, target.bitness(), &spec);
     finish(function, pid, outcome)
-}
-
-/// Maps a `memdiver-call` ABI choice to the mechanism convention.
-fn sys_abi(abi: CallAbi) -> memdiver_call_sys::Abi {
-    match abi {
-        CallAbi::Auto => memdiver_call_sys::Abi::Auto,
-        CallAbi::Cdecl => memdiver_call_sys::Abi::Cdecl,
-        CallAbi::Stdcall => memdiver_call_sys::Abi::Stdcall,
-        CallAbi::Thiscall => memdiver_call_sys::Abi::Thiscall,
-        CallAbi::Fastcall => memdiver_call_sys::Abi::Fastcall,
-    }
 }
 
 /// Verifies that the host and target have the same bitness.
@@ -717,7 +831,7 @@ fn wide_flags(argument_count: usize, options: &CallOptions) -> Result<Vec<bool>,
 /// Validates the ABI and thread selection before any operating-system call.
 fn validate_abi(options: &CallOptions, pid: u32) -> Result<(), Error> {
     #[cfg(target_arch = "x86_64")]
-    if options.abi() != CallAbi::Auto {
+    if options.abi() != crate::options::CallAbi::Auto {
         return Err(Error::Unsupported {
             operation: "call",
             reason: "only the platform default ABI is supported on x86_64",
@@ -908,9 +1022,9 @@ impl Detachable for memdiver_call_sys::Attached {
 }
 
 #[cfg(target_os = "linux")]
-impl Detachable for memdiver_call_sys::wine32::Attached {
+impl Detachable for memdiver_call_sys::wine::Attached {
     fn detach_guard(self) -> Result<(), SysError> {
-        memdiver_call_sys::wine32::Attached::detach(self)
+        memdiver_call_sys::wine::Attached::detach(self)
     }
 }
 

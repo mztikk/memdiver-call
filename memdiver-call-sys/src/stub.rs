@@ -131,7 +131,7 @@ pub(crate) fn build_x86(
     result: u32,
     layout: &X86Layout,
 ) -> GeneratedStub {
-    debug_assert!(layout.stack.len() <= 12);
+    debug_assert!(layout.stack().len() <= 12);
 
     let mut bytes = Vec::with_capacity(96);
     // endbr32: a no-op without CET-IBT.
@@ -141,12 +141,12 @@ pub(crate) fn build_x86(
 
     // Reserve a 16-byte-aligned argument area. `and esp, -16` already
     // aligned ESP, so a multiple-of-16 reservation keeps it aligned.
-    let stack_bytes = layout.stack.len() * 4;
+    let stack_bytes = layout.stack().len() * 4;
     let reservation = (stack_bytes + 15) & !15;
     if reservation > 0 {
         bytes.extend_from_slice(&[0x83, 0xEC, reservation as u8]); // sub esp, imm8
     }
-    for (index, value) in layout.stack.iter().enumerate() {
+    for (index, value) in layout.stack().iter().enumerate() {
         // mov dword ptr [esp + 4*index], imm32
         bytes.extend_from_slice(&[0xC7, 0x44, 0x24, (index * 4) as u8]);
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn x86_wide_argument_uses_two_stack_slots() {
         let layout = x86_args::build(X86Abi::Cdecl, &[0x1_0000_0003, 0x2], &[0]).expect("layout");
-        assert_eq!(layout.stack, vec![3, 1, 2]);
+        assert_eq!(layout.stack(), [3, 1, 2]);
         let stub = build_x86(0x0040_0000, 0x0040_1000, 0x0050_0000, &layout);
         let bytes = &stub.bytes;
         assert_eq!(&bytes[10..13], &[0x83, 0xEC, 0x10]);

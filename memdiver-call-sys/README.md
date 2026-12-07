@@ -11,6 +11,11 @@ injection workspace's `unsafe` lives in `memdiver-inject-sys`):
 * Windows `x86_64` and `x86`: `OpenProcess`, remote stub allocation, W^X
   protection changes, `CreateRemoteThread`, wait/exit-code checks, and
   allocation cleanup.
+* Native Linux `x86_64` into a 32- or 64-bit Windows PE under Wine (`wine`,
+  with the 0.5.0 `wine32` interface kept): safe-point breakpoints, the Windows
+  `x86` and Microsoft x64 call frames, and the PE-image checks.
+* In-process calls (`local`): the inline-assembly thunks that call a function
+  of the calling process on the calling thread.
 
 It deliberately contains no policy of its own beyond the mechanism invariants
 needed to execute a request safely (argument count, address classes, frame

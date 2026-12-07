@@ -92,6 +92,15 @@ WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
     -- --test-threads=1
 ```
 
+The 64-bit counterpart needs a prebuilt `x86_64` fixture (see
+`memdiver-call-tests/tests/wine64.rs`):
+
+```sh
+cargo build -p memdiver-call-tests --target x86_64-pc-windows-gnu --bin memdiver-call-fixture
+WINEDEBUG=-all cargo test -p memdiver-call-tests --features wine64-tests --test wine64 \
+    -- --test-threads=1
+```
+
 Wine proves the mechanism; it does not enforce Control Flow Guard or CET, so
 native Windows CI is authoritative for those mitigations.
 

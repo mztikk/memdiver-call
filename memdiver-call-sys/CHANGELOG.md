@@ -4,6 +4,25 @@ All notable changes to `memdiver-call-sys` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-07
+
+### Added
+
+- `local`: `LocalFunction<N>` and `LocalError`, the in-process call thunks
+  (inline assembly; Windows `x86` in four conventions with wide stack
+  arguments, `x86_64` in the platform convention). Calls allocate nothing.
+- `wine`: the native Linux caller into a Windows PE under Wine for both
+  bitnesses (`WineBitness`, `WineTarget`, `CallSpec`, `Attached`, `attach`,
+  `detect`). A 64-bit target uses the Microsoft x64 frame and recognizes PE
+  code by the mapped PE32+ image around the address, since Wine's Unix side
+  runs in 64-bit mode too.
+- `Abi` derives `Hash`.
+
+### Changed
+
+- `wine32` is now a wrapper over `wine` with its 0.5.0 interface, messages and
+  behaviour unchanged, so `memdiver-call` 0.5.0 builds against this release.
+
 ## [0.5.0] - 2026-12-06
 
 ### Changed

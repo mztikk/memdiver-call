@@ -1,11 +1,17 @@
 //! Unsafe platform mechanism for [`memdiver-call`].
 //!
 //! This crate owns everything that needs `unsafe`: the Linux `ptrace`
-//! machinery and the Windows remote-thread machinery. It deliberately contains
-//! no policy of its own beyond the mechanism invariants needed to execute a
-//! request safely (argument count, address classes, and frame bounds) as
-//! defense in depth. [`memdiver-call`] owns the public policy, performs the
-//! user-facing validation, and maps the errors returned here.
+//! machinery, the Windows remote-thread machinery, and the in-process call
+//! thunks. For remote calls it deliberately contains no policy of its own
+//! beyond the mechanism invariants needed to execute a request safely
+//! (argument count, address classes, and frame bounds) as defense in depth.
+//! [`memdiver-call`] owns the public policy, performs the user-facing
+//! validation, and maps the errors returned here.
+//!
+//! The in-process API, [`local`], is the exception: its call is an `unsafe
+//! fn`, which the safe crate cannot declare (`#![forbid(unsafe_code)]`), so
+//! the module validates its own input and [`memdiver-call`] re-exports it as
+//! `memdiver_call::local`.
 //!
 //! [`memdiver-call`]: https://docs.rs/memdiver-call
 //!
@@ -17,6 +23,8 @@
 //! | Windows `x86_64` | `CreateRemoteThread` + a generated stub |
 //! | Windows `x86` | `CreateRemoteThread` + a generated 32-bit stub |
 //! | Linux `x86_64` → 32-bit Wine PE | `ptrace` in 32-bit compatibility mode + a safe point |
+//! | Linux `x86_64` → 64-bit Wine PE | `ptrace`, the Microsoft x64 convention + a safe point in PE code |
+//! | In-process, every host above | one stack-restoring assembly thunk per host ([`local`]) |
 //!
 //! Any other host fails to compile with an explicit diagnostic. Every
 //! `unsafe` block in this crate carries a `// SAFETY:` comment naming the
@@ -33,6 +41,8 @@ mod debug;
 #[cfg(any(target_os = "linux", test))]
 mod frame;
 #[cfg(any(target_os = "linux", test))]
+mod frame_win64;
+#[cfg(any(target_os = "linux", test))]
 mod frame_x86;
 #[cfg(any(windows, test))]
 mod stub;
@@ -41,8 +51,11 @@ mod x86_args;
 
 #[cfg(target_os = "linux")]
 mod linux;
+pub mod local;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "linux")]
+pub mod wine;
 #[cfg(target_os = "linux")]
 pub mod wine32;
 
@@ -63,7 +76,7 @@ pub const MAX_ARGUMENTS: usize = 6;
 /// On `x86_64` only [`Abi::Auto`] is valid. On `x86` (native Windows or a
 /// 32-bit Wine target) [`Abi::Auto`] means `cdecl`, and the other conventions
 /// are available.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Abi {
     /// The platform default: Microsoft `x86_64`, SysV AMD64, or 32-bit

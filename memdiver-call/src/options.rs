@@ -9,10 +9,11 @@ pub(crate) const DEFAULT_SAFE_POINT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A calling convention for a remote function.
 ///
-/// On `x86_64` only [`CallAbi::Auto`] is valid; every other variant is
-/// rejected with [`crate::Error::Unsupported`]. On Windows `x86` and on a
-/// 32-bit Windows target under Wine, `Auto` means `cdecl` and the other
-/// conventions are available.
+/// On `x86_64`, including a 64-bit Windows target under Wine, only
+/// [`CallAbi::Auto`] is valid; every other variant is rejected with
+/// [`crate::Error::Unsupported`]. On Windows `x86` and on a 32-bit Windows
+/// target under Wine, `Auto` means `cdecl` and the other conventions are
+/// available.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CallAbi {
@@ -28,6 +29,18 @@ pub enum CallAbi {
     Thiscall,
     /// 32-bit Windows `fastcall` (first two arguments in `ECX`/`EDX`).
     Fastcall,
+}
+
+impl From<CallAbi> for memdiver_call_sys::Abi {
+    fn from(abi: CallAbi) -> Self {
+        match abi {
+            CallAbi::Auto => Self::Auto,
+            CallAbi::Cdecl => Self::Cdecl,
+            CallAbi::Stdcall => Self::Stdcall,
+            CallAbi::Thiscall => Self::Thiscall,
+            CallAbi::Fastcall => Self::Fastcall,
+        }
+    }
 }
 
 /// Options for a remote call.
@@ -87,18 +100,21 @@ impl CallOptions {
         self
     }
 
-    /// Sets a safe point for a Wine `x86` target.
+    /// Sets a safe point for a Wine target, 32- or 64-bit.
     ///
-    /// A safe point is an instruction address in 32-bit PE code that the
-    /// target's main thread reaches regularly, for example the instruction
-    /// after `SwapBuffers` returns or a per-frame tick entry. The backend
-    /// resumes the thread until a hardware breakpoint at this address fires,
-    /// then performs the call; the same breakpoint catches the return.
+    /// A safe point is an instruction address in PE code that the target's
+    /// main thread reaches regularly, for example the instruction after
+    /// `SwapBuffers` returns or a per-frame tick entry. The backend resumes
+    /// the thread until a hardware breakpoint at this address fires, then
+    /// performs the call; the same breakpoint catches the return. On a 64-bit
+    /// target a safe point outside a mapped 64-bit PE image is refused with
+    /// [`crate::Error::InvalidAddress`] before anything is armed.
     ///
-    /// Without a safe point, a Wine `x86` call is only attempted when the
-    /// thread happens to be stopped in 32-bit mode; a thread stopped in 64-bit
-    /// Wine code returns [`crate::Error::Unsupported`]. Safe points are not
-    /// accepted by the native-target backends.
+    /// Without a safe point, a Wine call is only attempted when the thread
+    /// happens to be stopped in PE code (in 32-bit mode for a 32-bit target);
+    /// a thread stopped in Wine's Unix-side code returns
+    /// [`crate::Error::Unsupported`]. Safe points are not accepted by the
+    /// native-target backends.
     #[must_use]
     pub fn with_safe_point(mut self, address: Address) -> Self {
         self.safe_point = Some(address);

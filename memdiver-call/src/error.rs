@@ -9,6 +9,7 @@ use std::fmt;
 use std::time::Duration;
 
 use memdiver::Address;
+use memdiver_call_sys::local::LocalError;
 
 /// A raw operating-system error code.
 ///
@@ -133,8 +134,8 @@ pub enum Error {
     },
     /// The target did not reach the supplied safe point in time.
     ///
-    /// This is specific to a native Linux caller targeting a 32-bit Windows
-    /// PE under Wine. The call was not attempted.
+    /// This is specific to a native Linux caller targeting a Windows PE under
+    /// Wine. The call was not attempted.
     SafePointTimeout {
         /// Safe-point address that was waited for.
         address: Address,
@@ -309,6 +310,31 @@ pub(crate) fn status_from_sys(status: memdiver_call_sys::CallStatus) -> CallStat
             CallStatus::UndispatchedException(signal)
         }
         _ => CallStatus::Other,
+    }
+}
+
+impl From<LocalError> for Error {
+    /// Maps a refused in-process call to the error a remote call would
+    /// report for the same cause.
+    fn from(error: LocalError) -> Self {
+        match error {
+            LocalError::Unsupported { reason } => Self::Unsupported {
+                operation: "local call",
+                reason,
+            },
+            LocalError::InvalidAddress { address, reason } => Self::InvalidAddress {
+                address: Address::new(address),
+                reason,
+            },
+            LocalError::InvalidArgument { index, reason } => {
+                Self::InvalidArgument { index, reason }
+            }
+            LocalError::Memory { operation, source } => Self::Memory { operation, source },
+            _ => Self::Unsupported {
+                operation: "local call",
+                reason: "the in-process call was refused for a reason this version does not map",
+            },
+        }
     }
 }
 

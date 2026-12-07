@@ -50,12 +50,19 @@ fn init() {
     });
 }
 
-/// Returns the workspace target directory (`<target>/<profile>/deps/...`).
+/// Returns the workspace target directory: `CARGO_TARGET_DIR` when set,
+/// otherwise `target/` next to this crate's workspace manifest.
+///
+/// The test executable's own path is no guide: Cargo's build-directory
+/// layout places it below `target/<profile>/build/<package>/<hash>/`.
 fn target_directory() -> PathBuf {
-    let executable = std::env::current_exe().expect("current executable");
-    let deps = executable.parent().expect("deps directory");
-    let profile = deps.parent().expect("profile directory");
-    profile.parent().expect("target directory").to_path_buf()
+    if let Some(directory) = std::env::var_os("CARGO_TARGET_DIR") {
+        return PathBuf::from(directory);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace directory")
+        .join("target")
 }
 
 /// Locates the i686 fixture binary.
@@ -547,6 +554,16 @@ fn call_export_is_unsupported_on_wine() {
         .expect_err("call_export");
     assert!(
         matches!(error, Error::Unsupported { .. }),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[test]
+fn the_64_bit_constructor_refuses_a_32_bit_target() {
+    let fixture = WineFixture::spawn();
+    let error = RemoteCaller::open_wine64(fixture.pid as u32).expect_err("32-bit PE");
+    assert!(
+        matches!(&error, Error::Unsupported { reason, .. } if reason.contains("32-bit PE")),
         "unexpected error: {error:?}"
     );
 }

@@ -7,8 +7,11 @@
 //! `ECX`, or the first two `fastcall` arguments) are 32-bit; a wide register
 //! argument is rejected.
 
-use crate::Abi;
 use crate::error::SysError;
+use crate::{Abi, MAX_ARGUMENTS};
+
+/// The most stack slots a call can use: every argument 64-bit.
+pub(crate) const MAX_STACK_SLOTS: usize = 2 * MAX_ARGUMENTS;
 
 /// The calling convention of a 32-bit Windows function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,26 +37,46 @@ impl From<Abi> for X86Abi {
     }
 }
 
-/// One 32- or 64-bit argument value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct X86Argument {
-    /// Numeric value, truncated for 32-bit arguments.
-    pub(crate) value: u64,
-    /// Whether the argument occupies two 32-bit stack slots.
-    pub(crate) wide: bool,
-}
-
 /// The resolved register and stack placement of a call.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// The stack slots live in a fixed array, so building a layout never
+/// allocates; an in-process call made from inside a hook relies on that.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct X86Layout {
     /// Value for `ECX`, if the convention uses it.
     pub(crate) ecx: Option<u32>,
     /// Value for `EDX`, if the convention uses it.
     pub(crate) edx: Option<u32>,
+    slots: [u32; MAX_STACK_SLOTS],
+    len: usize,
+}
+
+impl X86Layout {
     /// Dwords written at `[ESP]`, `[ESP+4]`, ... before the `call`; the callee
     /// sees them at `[ESP+4]` and later.
-    pub(crate) stack: Vec<u32>,
+    pub(crate) fn stack(&self) -> &[u32] {
+        self.slots.get(..self.len).unwrap_or(&[])
+    }
+
+    /// Appends one stack dword.
+    fn push(&mut self, value: u32) -> Result<(), X86Error> {
+        let slot = self
+            .slots
+            .get_mut(self.len)
+            .ok_or(X86Error::Count(MAX_ARGUMENTS))?;
+        *slot = value;
+        self.len += 1;
+        Ok(())
+    }
 }
+
+impl PartialEq for X86Layout {
+    fn eq(&self, other: &Self) -> bool {
+        self.ecx == other.ecx && self.edx == other.edx && self.stack() == other.stack()
+    }
+}
+
+impl Eq for X86Layout {}
 
 /// Why a 32-bit argument list cannot be laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +89,9 @@ pub(crate) enum X86Error {
     WideRegister,
     /// A non-wide argument does not fit in 32 bits.
     NarrowValue(usize),
+    /// More arguments than [`MAX_ARGUMENTS`]; the value is the first index
+    /// past the limit.
+    Count(usize),
 }
 
 impl From<X86Error> for SysError {
@@ -83,6 +109,10 @@ impl From<X86Error> for SysError {
                 index,
                 reason: "the value does not fit in a 32-bit argument slot",
             },
+            X86Error::Count(index) => Self::InvalidArgument {
+                index,
+                reason: "at most six arguments are supported",
+            },
             X86Error::WideRegister => Self::Unsupported {
                 operation: "remote call",
                 reason: "64-bit register arguments are not supported; only stack arguments may be wide",
@@ -92,68 +122,81 @@ impl From<X86Error> for SysError {
 }
 
 /// Builds the register and stack placement for `abi`.
+///
+/// `wide` lists the indices of 64-bit arguments.
 pub(crate) fn build(abi: X86Abi, values: &[u64], wide: &[usize]) -> Result<X86Layout, X86Error> {
-    let mut is_wide = vec![false; values.len()];
+    if values.len() > MAX_ARGUMENTS {
+        return Err(X86Error::Count(MAX_ARGUMENTS));
+    }
+    let mut is_wide = [false; MAX_ARGUMENTS];
+    let flags = is_wide.get_mut(..values.len()).unwrap_or(&mut []);
     for &index in wide {
-        let slot = is_wide.get_mut(index).ok_or(X86Error::Index(index))?;
+        let slot = flags.get_mut(index).ok_or(X86Error::Index(index))?;
         if *slot {
             return Err(X86Error::Duplicate(index));
         }
         *slot = true;
     }
-    let arguments: Vec<X86Argument> = values
-        .iter()
-        .zip(is_wide)
-        .map(|(value, wide)| X86Argument {
-            value: *value,
-            wide,
-        })
-        .collect();
+    build_flags(abi, values, flags)
+}
+
+/// Builds the placement from one wide flag per argument.
+///
+/// `wide` must have one entry per value; a shorter list treats the missing
+/// arguments as 32-bit.
+pub(crate) fn build_flags(
+    abi: X86Abi,
+    values: &[u64],
+    wide: &[bool],
+) -> Result<X86Layout, X86Error> {
+    if values.len() > MAX_ARGUMENTS {
+        return Err(X86Error::Count(MAX_ARGUMENTS));
+    }
+    let is_wide = |index: usize| wide.get(index).copied().unwrap_or(false);
 
     let mut layout = X86Layout {
         ecx: None,
         edx: None,
-        stack: Vec::with_capacity(values.len() * 2),
+        slots: [0; MAX_STACK_SLOTS],
+        len: 0,
     };
     let stack_start = match abi {
         X86Abi::Cdecl | X86Abi::Stdcall => 0,
         X86Abi::Thiscall => {
-            if let Some(this) = arguments.first() {
-                layout.ecx = Some(narrow(this, 0)?);
+            if let Some(this) = values.first() {
+                layout.ecx = Some(narrow(*this, is_wide(0), 0)?);
             }
             1
         }
         X86Abi::Fastcall => {
-            if let Some(first) = arguments.first() {
-                layout.ecx = Some(narrow(first, 0)?);
+            if let Some(first) = values.first() {
+                layout.ecx = Some(narrow(*first, is_wide(0), 0)?);
             }
-            if let Some(second) = arguments.get(1) {
-                layout.edx = Some(narrow(second, 1)?);
+            if let Some(second) = values.get(1) {
+                layout.edx = Some(narrow(*second, is_wide(1), 1)?);
             }
             2
         }
     };
-    for (index, argument) in arguments.iter().enumerate().skip(stack_start) {
-        if argument.wide {
-            layout.stack.push(argument.value as u32);
-            layout.stack.push((argument.value >> 32) as u32);
+    for (index, value) in values.iter().enumerate().skip(stack_start) {
+        if is_wide(index) {
+            layout.push(*value as u32)?;
+            layout.push((*value >> 32) as u32)?;
         } else {
-            layout.stack.push(narrow(argument, index)?);
+            layout.push(narrow(*value, false, index)?)?;
         }
     }
     Ok(layout)
 }
 
 /// Returns a 32-bit value or reports that it does not fit.
-fn narrow(argument: &X86Argument, index: usize) -> Result<u32, X86Error> {
-    if argument.wide || argument.value > u64::from(u32::MAX) {
-        return Err(if argument.wide {
-            X86Error::WideRegister
-        } else {
-            X86Error::NarrowValue(index)
-        });
+///
+/// A register argument declared wide is refused whatever its value.
+fn narrow(value: u64, wide: bool, index: usize) -> Result<u32, X86Error> {
+    if wide {
+        return Err(X86Error::WideRegister);
     }
-    Ok(argument.value as u32)
+    u32::try_from(value).map_err(|_| X86Error::NarrowValue(index))
 }
 
 #[cfg(test)]
@@ -186,13 +229,13 @@ mod tests {
         let layout = build(X86Abi::Cdecl, &[1, 2, 3], &[]).expect("layout");
         assert_eq!(layout.ecx, None);
         assert_eq!(layout.edx, None);
-        assert_eq!(layout.stack, vec![1, 2, 3]);
+        assert_eq!(layout.stack(), [1, 2, 3]);
     }
 
     #[test]
     fn cdecl_places_wide_arguments_low_then_high() {
         let layout = build(X86Abi::Cdecl, &[0x1122_3344_5566_7788, 0x99], &[0]).expect("layout");
-        assert_eq!(layout.stack, vec![0x5566_7788, 0x1122_3344, 0x99]);
+        assert_eq!(layout.stack(), [0x5566_7788, 0x1122_3344, 0x99]);
     }
 
     #[test]
@@ -200,7 +243,7 @@ mod tests {
         let layout = build(X86Abi::Thiscall, &[0xAA, 1, 2], &[]).expect("layout");
         assert_eq!(layout.ecx, Some(0xAA));
         assert_eq!(layout.edx, None);
-        assert_eq!(layout.stack, vec![1, 2]);
+        assert_eq!(layout.stack(), [1, 2]);
     }
 
     #[test]
@@ -209,7 +252,7 @@ mod tests {
         let layout =
             build(X86Abi::Thiscall, &[0x1000, 0x0000_0002_0000_0003, 7], &[1]).expect("layout");
         assert_eq!(layout.ecx, Some(0x1000));
-        assert_eq!(layout.stack, vec![3, 2, 7]);
+        assert_eq!(layout.stack(), [3, 2, 7]);
     }
 
     #[test]
@@ -217,7 +260,7 @@ mod tests {
         let layout = build(X86Abi::Fastcall, &[0x11, 0x22, 3, 4], &[]).expect("layout");
         assert_eq!(layout.ecx, Some(0x11));
         assert_eq!(layout.edx, Some(0x22));
-        assert_eq!(layout.stack, vec![3, 4]);
+        assert_eq!(layout.stack(), [3, 4]);
     }
 
     #[test]
@@ -239,8 +282,41 @@ mod tests {
             Err(X86Error::NarrowValue(0))
         );
         assert_eq!(
-            build(X86Abi::Cdecl, &[0x1_0000_0005], &[0]).map(|l| l.stack),
+            build(X86Abi::Cdecl, &[0x1_0000_0005], &[0]).map(|l| l.stack().to_vec()),
             Ok(vec![5, 1])
+        );
+    }
+
+    #[test]
+    fn six_wide_arguments_fill_every_slot_and_seven_are_refused() {
+        let values = [u64::MAX; MAX_ARGUMENTS];
+        let wide: Vec<usize> = (0..MAX_ARGUMENTS).collect();
+        let layout = build(X86Abi::Cdecl, &values, &wide).expect("layout");
+        assert_eq!(layout.stack().len(), MAX_STACK_SLOTS);
+        assert_eq!(
+            build(X86Abi::Cdecl, &[0; MAX_ARGUMENTS + 1], &[]),
+            Err(X86Error::Count(MAX_ARGUMENTS))
+        );
+        assert!(matches!(
+            SysError::from(X86Error::Count(MAX_ARGUMENTS)),
+            SysError::InvalidArgument {
+                index: MAX_ARGUMENTS,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn flags_and_indices_build_the_same_layout() {
+        let values = [0xAA, 0x1_0000_0002, 3];
+        assert_eq!(
+            build(X86Abi::Thiscall, &values, &[1]),
+            build_flags(X86Abi::Thiscall, &values, &[false, true, false])
+        );
+        // A short flag list treats the missing arguments as 32-bit.
+        assert_eq!(
+            build_flags(X86Abi::Stdcall, &[1, 2], &[]),
+            build(X86Abi::Stdcall, &[1, 2], &[])
         );
     }
 

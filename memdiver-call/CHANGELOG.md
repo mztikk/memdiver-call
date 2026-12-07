@@ -4,6 +4,32 @@ All notable changes to `memdiver-call` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-07
+
+### Added
+
+- `memdiver_call::local`: in-process calls. `LocalFunction::<N>` prepares a
+  function of the calling process (non-null, in an executable region, a
+  convention the platform has) with an argument count checked at compile
+  time; its `unsafe` `call` runs it on the calling thread without allocating.
+  Windows `x86` offers `cdecl`, `stdcall`, `thiscall` and `fastcall` with
+  64-bit stack arguments (`with_wide_arguments`) and an `EDX:EAX` result;
+  Windows and Linux `x86_64` offer the platform convention. `LocalError`
+  converts into `Error`.
+- `RemoteCaller::open_wine64` / `new_wine64` and `TargetKind::Wine64`: calls
+  from a native Linux `x86_64` caller into a 64-bit Windows PE under Wine with
+  the Microsoft x64 convention (`RCX`/`RDX`/`R8`/`R9`, a zeroed 32-byte
+  shadow space, arguments five and six on the stack, `RAX` result). A safe
+  point, and a stop used without one, must lie inside a mapped 64-bit PE
+  image; anything else is refused before the thread is redirected.
+- `TargetKind::is_wine` and `From<CallAbi>` for `memdiver_call_sys::Abi`.
+
+### Changed
+
+- `open_wine` / `new_wine` keep their 0.5.0 contract (32-bit targets only);
+  a 64-bit PE is now refused with a pointer to `open_wine64`.
+- Requires `memdiver-call-sys` 0.5.1.
+
 ## [0.5.0] - 2026-12-06
 
 ### Changed

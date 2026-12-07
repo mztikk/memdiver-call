@@ -12,6 +12,9 @@ publish = false
 # the Windows-only dependencies of the hookrys regression fixture (built only
 # for the Windows targets), so the default host and Windows gates stay lean.
 wine32-tests = ["dep:hookrys", "dep:windows-sys"]
+# Runs the native-Linux-to-Wine-64-bit tests. Requires Wine, MinGW, and a
+# prebuilt x86_64 Windows fixture; see tests/wine64.rs.
+wine64-tests = []
 
 [dependencies]
 memdiver.workspace = true

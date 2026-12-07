@@ -2,7 +2,8 @@
 
 An independent implementation of remote function calls on top of
 [`memdiver`](https://crates.io/crates/memdiver): call a function inside another
-local process on Linux `x86_64` and Windows `x86_64`/`x86`.
+local process on Linux `x86_64` and Windows `x86_64`/`x86`, in a 32- or 64-bit
+Windows PE hosted by Wine, or in the calling process itself.
 
 This repository is **not** a member of the `memdiver` workspace. It depends on
 the published `memdiver = "0.5"` facade only and does not modify, fork, vendor,
@@ -16,20 +17,26 @@ memdiver-call/          Safe API crate (#![forbid(unsafe_code)])
     src/error.rs        public Error, CallStatus, PlatformError
     src/options.rs      CallAbi, CallOptions
     src/caller.rs       RemoteCaller, pinning protocol, per-call orchestration
+    src/local.rs        in-process calls (re-exports memdiver-call-sys::local)
     README.md           full feature matrix, requirements, limitations
     CHANGELOG.md
 memdiver-call-sys/      Unsafe platform mechanism (all FFI lives here)
     src/linux.rs        ptrace, hardware breakpoint, save/restore/detach
-    src/wine32.rs       native Linux -> 32-bit Windows PE under Wine
+    src/wine.rs         native Linux -> 32- or 64-bit Windows PE under Wine
+    src/wine32.rs       the 0.5.0 32-bit interface over wine.rs
+    src/local.rs        in-process call thunks (x86 and x86_64)
     src/windows.rs      CreateRemoteThread stub mechanism
     src/stub.rs         generated x64/x86 stub bytes (unit-tested on every host)
     src/frame.rs        SysV AMD64 call-frame layout (unit-tested on every host)
+    src/frame_win64.rs  Microsoft x64 call-frame layout (unit-tested on every host)
     src/debug.rs        DR7 slot selection and encoding
 memdiver-call-tests/    Fixture binary and end-to-end tests (publish = false)
     src/bin/memdiver-call-fixture.rs
     examples/call_fixture.rs
     tests/remote_call.rs
     tests/wine32.rs     opt-in native Linux -> Wine 32-bit suite
+    tests/wine64.rs     opt-in native Linux -> Wine 64-bit suite
+    tests/local_call.rs in-process calls
     tests/common/mod.rs
 memdiver-inject/        Safe injection API crate (#![forbid(unsafe_code)])
     src/wine.rs         native Linux -> 32-bit Windows PE under Wine
@@ -65,8 +72,9 @@ WINEPREFIX="$PWD/.wine-wow64" WINEDEBUG=-all \
     cargo test --workspace --target i686-pc-windows-gnu
 ```
 
-The native-Linux-to-Wine-`x86` tests are opt-in because they need Wine,
-MinGW, and prebuilt i686 fixtures:
+The native-Linux-to-Wine tests are opt-in because they need Wine, MinGW, and
+prebuilt Windows fixtures (i686 for the 32-bit suites, `x86_64` for the 64-bit
+one):
 
 ```sh
 cargo build -p memdiver-call-tests --target i686-pc-windows-gnu \
@@ -78,6 +86,12 @@ WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
 cargo build -p memdiver-inject-tests --target i686-pc-windows-gnu
 WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
     cargo test -p memdiver-inject-tests --features wine32-tests --test wine32 \
+    -- --test-threads=1
+
+cargo build -p memdiver-call-tests --target x86_64-pc-windows-gnu \
+    --bin memdiver-call-fixture
+WINEDEBUG=-all \
+    cargo test -p memdiver-call-tests --features wine64-tests --test wine64 \
     -- --test-threads=1
 ```
 
@@ -104,6 +118,10 @@ cargo package --list -p memdiver-inject-sys
 # Optional, after building the i686 fixture (see above):
 WINEPREFIX="$PWD/target/wine32-test-prefix" WINEDEBUG=-all \
     cargo test -p memdiver-call-tests --features wine32-tests --test wine32 \
+    -- --test-threads=1
+# Optional, after building the x86_64 fixture (see above):
+WINEDEBUG=-all \
+    cargo test -p memdiver-call-tests --features wine64-tests --test wine64 \
     -- --test-threads=1
 ```
 

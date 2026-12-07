@@ -11,9 +11,11 @@ cargo add memdiver-call
 Call a function inside another local process on **Linux `x86_64`** and
 **Windows `x86_64` / `x86`**.
 
-It also reaches a **32-bit Windows PE hosted by Wine** from a **native Linux
-`x86_64`** caller, which is the usual setup for a Linux tool driving a 32-bit
-Windows game.
+It also reaches a **32-bit or 64-bit Windows PE hosted by Wine** from a
+**native Linux `x86_64`** caller, which is the usual setup for a Linux tool
+driving a Windows game, and calls functions **in its own process** with the
+same argument model (`memdiver_call::local`), for code that already runs
+inside the target, such as an injected module.
 
 `memdiver-call` is an independent library built on the public
 [`memdiver`](https://crates.io/crates/memdiver) facade. `memdiver` performs
@@ -36,6 +38,8 @@ let result = caller.call(Address::new(address), &[1, 2], &CallOptions::new())?;
 | Linux `x86_64` | `ptrace` attaches to the target's main thread, a **hardware execution breakpoint** is placed at the interrupted instruction, `RIP`/`RSP` and the argument registers are redirected, and the full thread state is restored. No target code is written. |
 | Windows `x86_64` / `x86` | A generated machine-code stub is written into a remote `PAGE_READWRITE` page, changed to `PAGE_EXECUTE_READ`, and run with `CreateRemoteThread`. The stub stores the result and a completion flag in a **separate** writable allocation. |
 | Native Linux `x86_64` → 32-bit Windows PE under Wine | `ptrace` attaches to the PE-hosting process, waits for a **safe-point** hardware breakpoint in 32-bit code, redirects `EIP`/`ESP` with the Windows `x86` ABI, and uses the same breakpoint for the return. |
+| Native Linux `x86_64` → 64-bit Windows PE under Wine | The same, with a safe point that must lie in a mapped 64-bit PE image, and the Microsoft x64 ABI (`RCX`/`RDX`/`R8`/`R9`, a 32-byte shadow space, `RAX` result). |
+| In-process (`local::LocalFunction`) | A prepared function is called on the calling thread through a small inline-assembly thunk: no allocation, no other thread, no target memory written. |
 
 Both mechanisms are invasive and observable; see
 [Observability](#observability). This is not network RPC and not DLL/`.so`
@@ -65,7 +69,7 @@ injection for its own sake.
 
 Anything outside the matrix returns `memdiver_call::Error::Unsupported` or is
 not part of the API. Cross-bitness targets are rejected during `open`/`new`
-except for the explicit native-Linux-to-Wine-`x86` mode below.
+except for the explicit native-Linux-to-Wine modes below.
 
 ### Native Linux `x86_64` → 32-bit Windows PE under Wine
 
@@ -81,6 +85,41 @@ except for the explicit native-Linux-to-Wine-`x86` mode below.
 | `call_export` | no; pass the function address |
 | Host | Linux `x86_64` only |
 
+### Native Linux `x86_64` → 64-bit Windows PE under Wine
+
+| Capability | |
+|---|:---:|
+| `RemoteCaller::open_wine64` / `new_wine64` | yes |
+| `call` with 0–6 arguments | yes (full 64-bit values) |
+| Microsoft x64 convention (`Auto`) | yes; every other convention is refused |
+| `with_wide_arguments` | no; every argument is already 64-bit |
+| `u64` result (`RAX`) | yes |
+| `with_safe_point` | yes; must lie in a 64-bit PE image, and is required whenever the thread stop is not already in PE code |
+| `with_thread` beyond the main thread | no |
+| `call_export` | no; pass the function address |
+| Host | Linux `x86_64` only |
+
+`open_wine` opens only a 32-bit and `open_wine64` only a 64-bit PE; each
+refuses the other bitness with `Error::Unsupported`.
+
+### In-process calls (`memdiver_call::local`)
+
+| Capability | Linux `x86_64` | Windows `x86_64` | Windows `x86` |
+|---|:---:|:---:|:---:|
+| `LocalFunction::<N>::new` + `unsafe call` | yes | yes | yes |
+| 0–6 integer/pointer arguments (checked at compile time) | yes | yes | yes (each value must fit in 32 bits unless declared wide) |
+| Integer/pointer return as `u64` | `RAX` | `RAX` | `EDX:EAX` |
+| `Auto` ABI | SysV AMD64 | Microsoft x64 | `cdecl` |
+| `cdecl` / `stdcall` / `thiscall` / `fastcall` | — | — | yes |
+| 64-bit stack arguments (`with_wide_arguments`) | — | — | yes |
+| Allocation-free call (safe inside a hook) | yes | yes | yes |
+| Floating-point return, struct-by-value, variadic | no | no | no |
+
+`new` refuses a null address, an address outside an executable region of the
+calling process, and a convention the platform does not have; `call` refuses a
+value wider than its slot before anything runs. The caller vouches for the
+signature and the thread in `call`'s `# Safety` contract.
+
 ### Return values
 
 The result is the raw 64-bit return register(s): `RAX` on `x86_64`, `EDX:EAX`
@@ -95,7 +134,7 @@ first, and is declared with `CallOptions::with_wide_arguments`. Register
 arguments — the `thiscall` `this` and the two `fastcall` registers — must be
 32-bit; a wide register argument is rejected with `Error::Unsupported`.
 
-## Calling a 32-bit Windows process under Wine
+## Calling a Windows process under Wine
 
 Wine runs 32-bit PE code natively in 32-bit compatibility mode and maps the PE
 at its Windows virtual addresses, so a normal `ptrace` attachment can redirect
@@ -138,11 +177,27 @@ PE host and reparents it, and Yama `ptrace_scope = 1` only allows tracing
 descendants. Games started by Steam/Proton may run in a different PID namespace
 and cannot be reached from outside their container.
 
+A 64-bit PE is opened with `RemoteCaller::open_wine64` and called with the
+Microsoft x64 convention; arguments are full 64-bit values:
+
+```rust
+use memdiver_call::{Address, CallOptions, RemoteCaller};
+
+let caller = RemoteCaller::open_wine64(pid)?;
+let options = CallOptions::new().with_safe_point(Address::new(frame_tick));
+let result = caller.call(Address::new(function), &[this, value], &options)?;
+```
+
 ### Safe points
 
-A thread stopped inside a Wine syscall is in 64-bit mode (`CS = 0x33`) and must
-not be redirected to 32-bit PE code. A safe point is an instruction address in
-32-bit code that the main thread reaches regularly: the instruction after
+A thread stopped inside a Wine syscall runs Wine's Unix-side code on Wine's
+own stack and must not be redirected to PE code. On a 32-bit target that code
+is told apart by the code segment (64-bit mode, `CS = 0x33`). On a 64-bit
+target Wine's Unix side is 64-bit too, so a stop counts as PE code only inside
+a mapped `x86_64` PE32+ image: the `SizeOfImage` span of the nearest
+file-backed PE header at or below the address. A 64-bit safe point outside
+such an image is refused before anything is armed. A safe point is an
+instruction address in PE code that the main thread reaches regularly: the instruction after
 `SwapBuffers` returns, the loop back-edge, or a per-frame tick entry. The
 backend arms a hardware execution breakpoint there, resumes the target until it
 arrives, performs the call, and uses the same breakpoint for the return. The
@@ -151,16 +206,19 @@ wait is bounded by `with_safe_point_timeout` (default five seconds) and reports
 example while minimized, paused, or loading).
 
 Without a safe point the call is only attempted if the thread happens to be
-stopped in 32-bit mode; otherwise it returns `Error::Unsupported`. That mode is
+stopped in PE code (in 32-bit mode for a 32-bit target); otherwise it returns
+`Error::Unsupported`. That mode is
 useful for tests and simple targets, not for a live game main thread.
 
 ### Wine-specific limitations
 
-- Arguments are 32-bit unless declared wide with
+- On a 32-bit target, arguments are 32-bit unless declared wide with
   `CallOptions::with_wide_arguments`. A wide argument occupies two stack slots
   (low word first), as the Microsoft x86 ABI requires. Register arguments (the
   `thiscall` `this` and the two `fastcall` registers) must be 32-bit; a wide
   register argument is rejected. Up to six declared arguments are accepted.
+- On a 64-bit target only the Microsoft x64 convention exists; `with_abi`
+  other than `Auto` and `with_wide_arguments` are refused.
 - `call_export` returns `Error::Unsupported`; PE exports are not available to
   `memdiver` on Linux. Pass the function address.
 - The called function runs on the game's main thread with its TEB, locks, and
@@ -187,7 +245,7 @@ useful for tests and simple targets, not for a live game main thread.
 * Targets with CET shadow stack (`SHSTK`) enabled are refused: the fake-return
   technique does not create a shadow-stack entry, so the callee's `ret` would
   fault.
-* For a Wine 32-bit target: the caller must be able to `ptrace` the PE-hosting
+* For a Wine target: the caller must be able to `ptrace` the PE-hosting
   process. A caller that spawns Wine should be a child subreaper so the
   reparented PE process stays a descendant; otherwise Yama, a different PID
   namespace (Proton/pressure-vessel), or an existing tracer makes the attach
@@ -252,12 +310,21 @@ Use this only on processes you own or are explicitly authorized to inspect.
   `call_export`, only the main thread, and a safe point is required whenever
   the thread is not stopped in 32-bit code. Safe-point waiting is bounded; the
   call is not.
+* **Wine 64-bit targets**: the Microsoft x64 convention only, no
+  `call_export`, only the main thread, and a safe point in a 64-bit PE image
+  is required whenever the thread is not stopped in PE code. A PE image whose
+  header page Wine did not map from its file is not recognized, so a safe
+  point there is refused rather than trusted.
+* **In-process calls**: the caller vouches for the signature, the
+  convention, and the calling thread; a wrong declaration is undefined
+  behaviour, exactly as with a transmuted function pointer. No float or
+  struct return, no variadic callee.
 * **Stack headroom:** the call frame is placed below the interrupted `RSP` and
   only 4 KiB of mapped stack below it is guaranteed. A callee with a large
   stack frame or deep recursion can reach the guard page and crash the target.
 * **Unwinding:** the synthetic frame has no unwind metadata. C++ exceptions,
   `longjmp`, or a `backtrace` that unwinds past the called function are
-  unsupported on native Linux and Wine 32-bit targets too, not only on Windows.
+  unsupported on native Linux and Wine targets too, not only on Windows.
 * **Early breakpoint hits:** the return breakpoint is at the interrupted
   instruction. A hit is recognized by the stack pointer and an early hit is
   stepped over with the resume flag; a callee that executes that instruction
@@ -382,13 +449,31 @@ PE-hosting process as a child subreaper, and exercise the safe point,
 `cdecl`/`stdcall`/`thiscall`/`fastcall`, pointer arguments, timeout, target
 exit, and serialized concurrent calls.
 
+### Wine 64-bit tests
+
+The same, opt-in, for a 64-bit fixture:
+
+```sh
+cargo build -p memdiver-call-tests --target x86_64-pc-windows-gnu \
+    --bin memdiver-call-fixture
+cargo test -p memdiver-call-tests --features wine64-tests --test wine64 \
+    -- --test-threads=1
+```
+
+They use the prefix `target/wine64-test-prefix` and cover the register and
+stack arguments (with the shadow space), a full 64-bit return, pointer
+arguments, a call from a stop in PE code without a safe point, the refusal of
+a stop in Wine's Unix side and of a safe point outside a PE image, the
+convention refusals, timeout, target exit, serialized concurrent calls, and
+the refusal of each constructor for the other bitness.
+
 ## MSRV and licensing
 
 Rust 1.92 (edition 2024). Licensed under MIT OR Apache-2.0.
 
 ## Version
 
-`memdiver-call` 0.3.0 and `memdiver-call-sys` 0.3.0 are published on
+`memdiver-call` 0.5.1 and `memdiver-call-sys` 0.5.1 are published on
 crates.io:
 
 * https://crates.io/crates/memdiver-call

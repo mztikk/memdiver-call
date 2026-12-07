@@ -57,12 +57,23 @@
 //!
 //! A function returning a 64-bit integer uses the full value.
 //!
-//! # Wine 32-bit targets
+//! # In-process calls
 //!
-//! [`RemoteCaller::open_wine`] calls into a 32-bit Windows PE that Wine hosts
-//! on this Linux machine. Wine executes the PE natively in 32-bit
-//! compatibility mode and maps it at its Windows virtual addresses, so a
+//! [`local::LocalFunction`] calls a function in the calling process itself,
+//! on the calling thread, with the same argument and return model: every
+//! `x86` convention on Windows `x86`, and the platform convention on Windows
+//! and Linux `x86_64`. It is the tool for code that already runs inside the
+//! target, such as an injected module; see [`local`].
+//!
+//! # Wine targets
+//!
+//! [`RemoteCaller::open_wine`] calls into a 32-bit and
+//! [`RemoteCaller::open_wine64`] into a 64-bit Windows PE that Wine hosts on
+//! this Linux machine. Wine executes the PE natively (a 32-bit PE in 32-bit
+//! compatibility mode) and maps it at its Windows virtual addresses, so a
 //! normal `ptrace` attachment can redirect the thread.
+//!
+//! For both:
 //!
 //! * The PID must be the **PE-hosting process** (the one whose command line is
 //!   the `.exe`), not the `wine` launcher.
@@ -71,24 +82,44 @@
 //!   only descendants are traceable. Processes started by Steam/Proton may
 //!   live in a different PID namespace and cannot be reached from outside
 //!   their container.
-//! * A thread stopped inside a Wine syscall is in 64-bit mode (`CS = 0x33`);
-//!   only 32-bit-mode stops (`CS = 0x23`) can be redirected. Use
+//! * A thread stopped inside a Wine syscall runs Wine's Unix-side code on
+//!   Wine's own stack and cannot be redirected into PE code. Use
 //!   [`CallOptions::with_safe_point`] with an instruction the main thread
 //!   reaches regularly, for example the instruction after `SwapBuffers`
 //!   returns or a per-frame tick entry. The backend waits for a hardware
 //!   breakpoint there, bounded by
 //!   [`CallOptions::with_safe_point_timeout`], and reuses the same breakpoint
-//!   for the return.
+//!   for the return. Without a safe point a call is only made when the
+//!   attach already stops the thread in PE code.
+//! * PE exports cannot be resolved by `memdiver` on Linux, so `call_export`
+//!   returns [`Error::Unsupported`]; pass the function address to `call`.
+//!
+//! A 32-bit target ([`TargetKind::Wine32`]):
+//!
+//! * Tells PE code apart by the code segment: only 32-bit-mode stops
+//!   (`CS = 0x23`) can be redirected; Wine's Unix side runs in 64-bit mode
+//!   (`CS = 0x33`).
 //! * Arguments are 32-bit values unless declared wide with
 //!   [`CallOptions::with_wide_arguments`]; a wide argument occupies two stack
 //!   slots, low word first. Register arguments (the `thiscall` `this` and the
 //!   two `fastcall` registers) must be 32-bit. The result is `EDX:EAX`; for a
 //!   32-bit return value only the low half is meaningful. All 32-bit
 //!   conventions are available.
-//! * PE exports cannot be resolved by `memdiver` on Linux, so `call_export`
-//!   returns [`Error::Unsupported`]; pass the function address to `call`.
 //! * 64-bit arguments are supported in stack positions; 64-bit register
 //!   arguments are rejected.
+//!
+//! A 64-bit target ([`TargetKind::Wine64`]):
+//!
+//! * Cannot use the code segment, because Wine's Unix side is 64-bit too: a
+//!   stop or safe point counts as PE code only inside a mapped `x86_64`
+//!   PE32+ image (the `SizeOfImage` span of the nearest file-backed PE header
+//!   at or below it). A safe point outside one is refused before anything is
+//!   armed.
+//! * Uses the Microsoft x64 convention only ([`CallAbi::Auto`]): the first
+//!   four arguments in `RCX`, `RDX`, `R8`, `R9`, a zeroed 32-byte shadow
+//!   space, then arguments five and six on the stack. Every argument is a
+//!   full 64-bit value, so wide declarations are refused. The result is
+//!   `RAX`.
 //! * C++ exceptions or `longjmp` unwinding through the synthetic frame are
 //!   unsupported. The call runs on the game's main thread under its locks and
 //!   thread-local state, which is the caller's risk.
@@ -139,13 +170,13 @@
 //! no ARM64; no Linux thread selection beyond the main thread; no `WOW64` or
 //! native cross-bitness calls. A call that never returns hangs the caller.
 //!
-//! Linux and Wine 32-bit calls hijack the interrupted thread's stack below its
+//! Linux and Wine calls hijack the interrupted thread's stack below its
 //! current `RSP`. Only 4 KiB of mapped stack below the frame is guaranteed, so
 //! a callee with a large stack frame or deep recursion can reach the guard page
 //! and crash the target. The synthetic frame has no unwind metadata: C++
 //! exceptions, `longjmp`, or a `backtrace` that unwinds past the called
-//! function are unsupported on native Linux and Wine 32-bit targets too, not
-//! only on Windows.
+//! function are unsupported on native Linux and Wine targets too, not only on
+//! Windows.
 //!
 //! The return breakpoint is placed at the interrupted instruction. A hit is
 //! recognized as the return by checking the stack pointer, and an early hit is
@@ -164,6 +195,7 @@
 
 mod caller;
 mod error;
+pub mod local;
 mod options;
 
 pub use caller::{RemoteCaller, TargetKind};
