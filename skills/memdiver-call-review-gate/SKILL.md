@@ -132,8 +132,8 @@ State the SHA-256 in the reviewer dispatch and review record. Do **not** create
 4. Commit with a focused conventional commit message. In the commit body, state
    which gate recipes ran and their results (including Wine results or checks
    unavailable locally) and cite `Reviewed: reports/reviews/<task>.md (<N> of 5, APPROVED)`.
-5. Push only when requested or appropriate for the task; never force-push and
-   never run `cargo publish`.
+5. Push `main` to `origin` after committing; a task is not finished until
+   committed and pushed. Never force-push and never run `cargo publish`.
 
 ## Invariant checklist for reviewers and implementers
 

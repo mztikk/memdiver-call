@@ -159,9 +159,11 @@ did not write the code. Self-approval is not a review. Load the
 * **Fix and disposition.** Fix `BLOCKER` and `MAJOR` findings with the smallest
   change needed (no extra machinery) and re-review on the next round. `MINOR`
   findings are fixed or waived in writing in the review record.
-* **Commit body.** State in the commit body which gate recipes ran and their
-  results (including Wine/platform checks and any check unavailable locally),
-  and reference the review record. Never force-push.
+* **Commit and push.** Commit and push to `origin main` after every task whose
+  gate and review pass; a task is not finished until committed and pushed.
+  State in the commit body which gate recipes ran and their results (including
+  Wine/platform checks and any check unavailable locally), and reference the
+  review record. Never force-push.
 * **Gate integrity.** Weakening the reviewer definition,
   `memdiver-call-review-gate`, these standing rules, or workspace lints/checks
   requires explicit owner approval and a note in the commit message. The
