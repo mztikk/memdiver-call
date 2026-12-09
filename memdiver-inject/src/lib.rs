@@ -27,17 +27,16 @@
 //!
 //! # Status
 //!
-//! Extraction work package 3, prepared as the 0.4.0 initial release: the
-//! pure mapping core, the error surface, the injection orchestration, both
-//! execution methods, the end-to-end test suites and the native Linux ->
-//! Wine path (`wine`). The public API is not stable yet.
+//! Includes the pure mapping core, the error surface, the injection
+//! orchestration, both execution methods, the end-to-end test suites and the
+//! native Linux -> Wine path (`wine`). The public API is not stable yet.
 //!
 //! # Platform
 //!
 //! Compiles on every host. The Windows injection flows run only when
 //! compiled for Windows and fail closed as [`InjectError::Unsupported`]
 //! elsewhere; [`wine`] is the native Linux -> 32-bit Windows PE under Wine
-//! path (the I5 stretch).
+//! path.
 
 #![forbid(unsafe_code)]
 

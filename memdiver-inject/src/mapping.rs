@@ -219,8 +219,8 @@ impl MappedImage {
     ///
     /// Every rejection of the source's `MappedImage::new` is preserved here
     /// (parity list section 4.1). Relocations are applied exactly as in the
-    /// source; per `docs/extraction/LIBRARY_GAPS.md` GAPS-003 the caller may
-    /// pass `0` for a validation pass that intentionally requires a
+    /// source; because `memdiver` allocates at an OS-chosen base, the caller
+    /// may pass `0` for a validation pass that intentionally requires a
     /// relocation directory.
     pub fn new(file: &[u8], base: u64) -> Result<Self, MappingError> {
         let pe = ImageInfo::parse(file)?;

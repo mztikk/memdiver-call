@@ -1,9 +1,7 @@
 # memdiver-inject design
 
-Task: `inj-i1-design` (I1). Contract: `docs/extraction/extraction-plan-v2.md`
-section 6 (decision 8), skill `memdiver-inject-development`. Parity inventory:
-`reports/inj-i1-design/parity.md` (the source of truth for what survives from
-Grimoire's injector; this document does not repeat it).
+Parity inventory: `reports/inj-i1-design/parity.md` (the source of truth for
+what survives from Grimoire's injector; this document does not repeat it).
 
 ## 1. Role
 
@@ -34,10 +32,10 @@ Built on (never re-implemented): `memdiver` 0.4 (`Process` read/write/
 `region_map`, `modules`/`module_map`), `memdiver-image` (PE32/PE32+ parsing:
 sections, directories, machine, image base), `memdiver-call` (calling into the
 target where a plain remote call is enough — used by the I5 stretch path).
-`memdiver-call-sys` is not used directly. See `docs/extraction/LIBRARY_GAPS.md`
-for what memdiver does not provide (GAPS-001 instruction-cache flush,
-GAPS-002 wine32 safe-point selection, GAPS-003 preferred-base allocation,
-GAPS-004 file identity).
+`memdiver-call-sys` is not used directly. Operations that `memdiver` does not
+provide (instruction-cache flush, wine32 safe-point selection, preferred-base
+allocation, and file identity) are handled locally or documented as
+limitations.
 
 ## 3. Public API sketch
 
@@ -268,8 +266,7 @@ memory, process or module wrapper. All remote memory work goes through
   Grimoire's target selection, which stays in Grimoire).
 * The source calls `FlushInstructionCache` explicitly after writing code;
   memdiver deliberately does not provide a flush (x86 cache coherence note in
-  its docs), so `memdiver-inject-sys` calls it directly and records the gap in
-  `docs/extraction/LIBRARY_GAPS.md`.
+  its docs), so `memdiver-inject-sys` calls it directly.
 * `LoadLibraryW` inside the prefix loads from the Wine filesystem view; paths
   are converted by the caller (Grimoire's `wine_path`) — the library receives
   the Windows-side path string it writes into the target, exactly like the
@@ -325,11 +322,10 @@ Scope (what I5 will and will not do):
   survives, the base-equality check has no local side to compare and becomes
   the RVA-plus-remote-base computation.
 
-Hard stop conditions (per the skill): if implementation needs a primitive
-memdiver-call lacks (for example automatic safe-point selection, an x64 Wine
-path, or thread-context access), the item stops there, is written to
-`docs/extraction/LIBRARY_GAPS.md`, and is reported to the owner; memdiver-call's
-call mechanism is not extended without an owner decision.
+Hard stop conditions: if implementation needs a primitive memdiver-call lacks
+(for example automatic safe-point selection, an x64 Wine path, or
+thread-context access), the item stops there and is reported to the owner;
+memdiver-call's call mechanism is not extended without an owner decision.
 
 Risk accepted: every remote call on this path is a thread redirect with the
 wine32 mechanism's own timeout/failure semantics; a multi-call sequence

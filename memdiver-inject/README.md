@@ -14,15 +14,13 @@ list is `reports/inj-i1-design/parity.md`. The API is not stable yet.
 | `Method::LoadLibrary` | yes | yes | yes (`wine::WineInjector::load_library`) |
 | `Method::ManualMap` (imports, relocations, TLS, `DllMain`) | yes | yes | yes (`wine::WineInjector::manual_map`) |
 | `Execution::RemoteThread` | yes | yes | via `memdiver-call`'s wine32 mechanism |
-| `Execution::HijackThread` | yes (i686 only, DL-004) | no | no (no thread-context access, design section 7) |
-| Double-injection detection (`mapping_exists`) | yes | yes | no (GAPS-007) |
+| `Execution::HijackThread` | yes (i686 only) | no | no (no thread-context access, design section 7) |
+| Double-injection detection (`mapping_exists`) | yes | yes | no (Wine 32-bit PE modules are not listed by `memdiver`) |
 | In-target export resolution (`resolve_export`, forwarders) | via local loader | via local loader | yes |
-| Caller-supplied safe point | n/a | n/a | required (GAPS-002) |
+| Caller-supplied safe point | n/a | n/a | required |
 
 Every rejection and failure-path behaviour of the source injector survives or
-is listed with a reason in the parity list (section 9); decision records live
-in `docs/extraction/DECISION_LOG.md` (DL-005..DL-010) and known library gaps
-in `docs/extraction/LIBRARY_GAPS.md` (GAPS-001..GAPS-007).
+is listed with a reason in the parity list (section 9).
 
 ## Safety
 

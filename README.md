@@ -44,7 +44,7 @@ memdiver-inject/        Safe injection API crate (#![forbid(unsafe_code)])
     CHANGELOG.md
 memdiver-inject-sys/    Unsafe injection mechanism (all FFI lives here)
 memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false)
-docs/                   Design notes, briefs, reviews, docs/extraction/ contract
+docs/                   Design notes, briefs, reviews
 ```
 
 ## Quick start
@@ -143,9 +143,6 @@ WINEDEBUG=-all \
   and remediation.
 * [`docs/inject-design.md`](docs/inject-design.md) — the injection design
   with the Grimoire parity list (`reports/inj-i1-design/parity.md`).
-* [`docs/extraction/`](docs/extraction/) — the extraction program's contract,
-  decision log (DL-001..DL-010), library gaps (GAPS-001..GAPS-007) and the
-  [Grimoire migration call list](docs/extraction/grimoire-migration.md).
 
 ## License
 

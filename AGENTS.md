@@ -1,7 +1,7 @@
 # AGENTS.md — memdiver-call workspace
 
 An independent implementation of remote function calls on top of the published
-[`memdiver`](https://crates.io/crates/memdiver), plus (under construction)
+[`memdiver`](https://crates.io/crates/memdiver), plus
 `memdiver-inject`, the home of PE manual mapping and DLL injection mechanics.
 See [`README.md`](README.md) for the feature matrix and platform requirements.
 
@@ -13,10 +13,8 @@ memdiver-call-sys/      Unsafe platform mechanism (all FFI lives here)
 memdiver-call-tests/    Fixture binary and end-to-end tests (publish = false)
 memdiver-inject/        Safe injection API crate (#![forbid(unsafe_code)])
 memdiver-inject-sys/    Unsafe injection mechanism (thread hijack FFI)
-memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false;
-                       planned, created in inj-i4-tests)
-docs/                   Design notes, briefs, reviews, docs/extraction/ contract
-scripts/                Review snapshot helper
+memdiver-inject-tests/  Injection fixtures and end-to-end tests (publish = false)
+docs/                   Design notes, briefs, reviews
 ```
 
 ## Layering and unsafe policy
@@ -36,7 +34,7 @@ scripts/                Review snapshot helper
 
 * Depend only on the **published** `memdiver` facade (`memdiver` and, for
   injection work, `memdiver-image`). Never modify, fork, vendor, or patch
-  `memdiver` (`~/repos/memdiver` is a read-only fixture).
+  `memdiver`.
 * A temporary `[patch.crates-io]` or path override is allowed only while a
   required version is unpublished, is development-only, and is **never
   committed**. Committed manifests pin published registry versions only.
@@ -109,26 +107,3 @@ native Windows CI is authoritative for those mitigations.
 Injection is invasive. Tests run **only** against fixture processes started by
 the tests themselves, never against any other process. Nothing touches the
 owner's running games or desktop session.
-
-## Extraction program
-
-This repo hosts work package 3 (memdiver-inject) of the memory/hooking
-extraction program. The contract is
-[`docs/extraction/extraction-plan-v2.md`](docs/extraction/extraction-plan-v2.md);
-decisions and deviations are recorded in
-[`docs/extraction/DECISION_LOG.md`](docs/extraction/DECISION_LOG.md); progress
-in [`STATUS.md`](STATUS.md). The task skill `memdiver-inject-development`
-defines the phase order (I0–I6); shared rules live in the
-`extraction-review-gate` and `extraction-migration` skills.
-
-Every commit is gated by a blocking independent review
-(`extraction-review-gate`): update `STATUS.md`, `just snapshot <task-id>`, run
-the read-only `extraction-reviewer` subagent, fix every BLOCKER/MAJOR, write
-`reports/reviews/<task-id>.md`, `just snapshot-check <task-id>`, commit, push
-to `origin main` (normal path; owner override: step 8 of the gate skill). No record, no commit. Work on `main` only; commit messages
-are `<area>: <summary>` with the plan section, task id and review id in the
-body. **Each commit gets at most 5 reviews** (DL-011): the dispatch tells the
-reviewer `Review N of 5`, review 1 is the full one, and a `CHANGES_REQUIRED` on
-review 5 stops the commit and goes to the owner; nothing ships without an
-`APPROVED` verdict except by explicit owner override (DL-012). Grimoire (`~/repos/grimoire`) and `~/repos/memdiver` are read-only
-fixtures; ported code moves with its tests.

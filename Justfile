@@ -51,11 +51,3 @@ ci: check windows-check windows-clippy
 package:
     cargo package --list -p memdiver-call
     cargo package --list -p memdiver-call-sys
-
-# Stage the current change and create its blocking-review snapshot.
-snapshot id:
-    bash scripts/review-snapshot.sh snapshot {{id}}
-
-# Verify that the staged change equals its reviewed snapshot.
-snapshot-check id:
-    bash scripts/review-snapshot.sh check {{id}}
