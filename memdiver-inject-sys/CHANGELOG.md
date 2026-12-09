@@ -4,6 +4,14 @@ All notable changes to `memdiver-inject-sys` are documented here. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-09
+
+### Changed
+
+- Upgrade `memdiver` from 0.5 to 0.6.0 and `windows-sys` from 0.59 to 0.101.0.
+  Consumers must also move to `memdiver` 0.6. No source changes were needed;
+  the public API and MSRV (Rust 1.92) are unchanged.
+
 ## [0.5.0] - 2026-12-06
 
 ### Changed

@@ -604,7 +604,7 @@ Rust 1.92 (edition 2024). Licensed under MIT OR Apache-2.0.
 
 ## Version
 
-This source is `memdiver-call` 0.5.2 and `memdiver-call-sys` 0.5.2. The
+This source is `memdiver-call` 0.6.0 and `memdiver-call-sys` 0.6.0. The
 crates are on crates.io:
 
 * https://crates.io/crates/memdiver-call

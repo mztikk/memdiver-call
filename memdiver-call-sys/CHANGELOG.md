@@ -4,7 +4,11 @@ All notable changes to `memdiver-call-sys` are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.2] - 2026-12-07
+## [0.6.0] - 2026-12-09
+
+The previously unpublished 0.5.2 structs-by-value and variadic changes ship in
+this release alongside the `memdiver` 0.6 and `windows-sys` 0.101 dependency
+upgrades.
 
 ### Added
 
@@ -17,7 +21,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   call_prototype`, which write a struct return into a caller buffer. The 0.5.1
   entry points (`call_typed`, `Attached::call_typed`, `wine::Attached::call`)
   delegate to them with an empty prototype; `Signature` and `wine::CallSpec`
-  are unchanged, so `memdiver-call` 0.5.1 builds against this release.
+  are unchanged.
 - `check_prototype` and `Convention`: check a request against `x86`,
   Microsoft x64 or SysV AMD64 placement without touching a process.
 - `local::LocalFunction::with_struct_arguments`, `with_struct_return`,
@@ -32,6 +36,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Upgrade `memdiver` from 0.5 to 0.6.0 and `windows-sys` from 0.59 to 0.101.0.
+  Public signatures carry `memdiver` types (`&Process` parameters), so
+  consumers must also move to `memdiver` 0.6. No source changes were needed
+  for the upgrade; the MSRV remains Rust 1.92.
 - The SysV backends (native Linux and the local thunk) load `XMM0`-`XMM7`
   and push any number of stack eightbytes, as struct arguments need.
 - The local `x86` and SysV thunk frames are reordered so their stack images

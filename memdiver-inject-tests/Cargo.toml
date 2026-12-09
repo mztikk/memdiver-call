@@ -14,9 +14,9 @@ wine32-tests = []
 
 [dependencies]
 memdiver.workspace = true
-memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
+memdiver-call = { path = "../memdiver-call", version = "0.6.0" }
 memdiver-image.workspace = true
-memdiver-inject = { path = "../memdiver-inject", version = "0.5.0" }
+memdiver-inject = { path = "../memdiver-inject", version = "0.6.0" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

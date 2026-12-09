@@ -1,0 +1,739 @@
+# review snapshot: call-release-0-6-0
+# base commit: 0c1a0bf606554bd5fc18927619c398f7573aa616
+# branch: main
+
+## changed files (status)
+M	Cargo.lock
+M	Cargo.toml
+M	README.md
+M	STATUS.md
+M	docs/extraction/DECISION_LOG.md
+M	memdiver-call-sys/CHANGELOG.md
+M	memdiver-call-sys/Cargo.toml
+M	memdiver-call-tests/Cargo.toml
+M	memdiver-call/CHANGELOG.md
+M	memdiver-call/Cargo.toml
+M	memdiver-call/README.md
+M	memdiver-inject-sys/CHANGELOG.md
+M	memdiver-inject-tests/Cargo.toml
+M	memdiver-inject/CHANGELOG.md
+M	memdiver-inject/Cargo.toml
+
+## binaries and lockfiles (sha256 of the staged blob)
+c3303b92efb92d727831c035a6ff1700ce230c2d660951a0cb796f091f262bf4  Cargo.lock  (lockfile)
+
+## dependency changes (Cargo manifests and lockfiles, added/removed lines)
+-version = "0.2.0"
++version = "0.3.0"
+-checksum = "260c0ac2c0984564860d89b98458dd745365e67a7583b971c691c5e64cf78799"
++checksum = "ff0b0fb24cf357d0c7d409174918592287def6313868b64a4668fc5591b09986"
+- "windows-sys 0.59.0",
++ "windows-sys",
+-version = "0.1.0"
++version = "0.2.0"
+-checksum = "485dd44a5f8363933e330aec7fb73144080792c0233be0624c0a80600cab6e35"
++checksum = "4c06b17e38c2b0d1f086459421bd1ae4efbf56fa21bf48171959ff93b90ba3e7"
+-version = "2.8.3"
++version = "2.8.4"
+-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
++checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+-version = "0.5.0"
++version = "0.6.0"
+-checksum = "0e382b2371f7679f69f0e2812165473a92e113c69b1bf4107eed44cc95db75fa"
++checksum = "82271a3a24e4cb0af80ede8b570966a4c64f7fffafbe1588be7197ee12f362ca"
+-version = "0.5.2"
++version = "0.6.0"
+-version = "0.5.2"
++version = "0.6.0"
+- "windows-sys 0.59.0",
++ "windows-sys",
+- "windows-sys 0.59.0",
++ "windows-sys",
+-version = "0.5.0"
++version = "0.6.0"
+-checksum = "1117cccef582180a8c918be730df7e2591acacf3d831653b374147ee50604716"
++checksum = "a1423fc32ebe6f43dd27b4b0df12d6088bd95c5fbf1948556abe9966aeaa1d74"
+-version = "0.5.0"
++version = "0.6.0"
+-checksum = "7ae4ceb64171aa65639633044d717730511445311ca65d2fdc98ccf78b1ccb02"
++checksum = "f313f324b5638c8f5b156ca34544c4e1ff58f04ccb592a1f4f3ef5beeb4a7bb3"
+-version = "0.5.0"
++version = "0.6.0"
+-version = "0.5.0"
++version = "0.6.0"
+- "windows-sys 0.59.0",
++ "windows-sys",
+-version = "0.5.0"
++version = "0.6.0"
+-checksum = "ae04d1fdf5e8a4435333d6a635aecabb8216266a7e16cef569903a1d3db21a6b"
++checksum = "0ced19e6d3985112170e46869d0146c0ff121259e8d8d692e94e5eef20be2bb7"
+- "windows-sys 0.61.2",
++ "windows-sys",
+-version = "0.5.0"
++version = "0.6.0"
+-checksum = "8b278873253146662ca24bd65d230df4358fab64c4c72d2bb0c8bc6156c7f9d1"
++checksum = "b3a6ce2cd01870e03c2ab7ee30a4b67ff736efd172f029314a996a707ea1f096"
+- "windows-sys 0.61.2",
++ "windows-sys",
+-version = "3.0.9"
++version = "3.0.10"
+-checksum = "d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b"
++checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+-version = "0.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+-[[package]]
+-name = "windows-sys"
+-version = "0.59.0"
++version = "0.101.0"
+-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
+-dependencies = [
+- "windows-targets",
+-]
++checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+-version = "0.61.2"
++version = "0.101.0"
+-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
++checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+-[[package]]
+-name = "windows-targets"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
+-dependencies = [
+- "windows_aarch64_gnullvm",
+- "windows_aarch64_msvc",
+- "windows_i686_gnu",
+- "windows_i686_gnullvm",
+- "windows_i686_msvc",
+- "windows_x86_64_gnu",
+- "windows_x86_64_gnullvm",
+- "windows_x86_64_msvc",
+-]
+-[[package]]
+-name = "windows_aarch64_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
+-[[package]]
+-name = "windows_aarch64_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+-[[package]]
+-name = "windows_i686_gnu"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
+-[[package]]
+-name = "windows_i686_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+-[[package]]
+-name = "windows_i686_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+-[[package]]
+-name = "windows_x86_64_gnu"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+-[[package]]
+-name = "windows_x86_64_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
+-[[package]]
+-name = "windows_x86_64_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+-version = "0.5.0"
++version = "0.6.0"
+-memdiver = "0.5"
+-memdiver-image = "0.5"
+-memdiver-call = { version = "0.5.2", path = "memdiver-call" }
+-memdiver-call-sys = { version = "0.5.2", path = "memdiver-call-sys" }
+-windows-sys = { version = "0.59", default-features = false }
++memdiver = "0.6"
++memdiver-image = "0.6"
++memdiver-call = { version = "0.6.0", path = "memdiver-call" }
++memdiver-call-sys = { version = "0.6.0", path = "memdiver-call-sys" }
++windows-sys = { version = "0.101", default-features = false }
+-# Released on its own: the workspace version is that of the inject crates.
+-version = "0.5.2"
++version.workspace = true
+-hookrys = { version = "0.2", optional = true }
+-windows-sys = { version = "0.59", optional = true, features = [
++hookrys = { version = "0.3", optional = true }
++windows-sys = { version = "0.101", optional = true, features = [
++    "Win32_System_Kernel",
+-# Released on its own: the workspace version is that of the inject crates.
+-version = "0.5.2"
++version.workspace = true
+-memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.6.0" }
+-memdiver-inject = { path = "../memdiver-inject", version = "0.5.0" }
++memdiver-inject = { path = "../memdiver-inject", version = "0.6.0" }
+-memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
+-memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.5.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.6.0" }
++memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.6.0" }
+
+## unsafe delta (added/removed lines mentioning unsafe)
+(none)
+
+### BEGIN DIFF
+diff --git a/Cargo.lock b/Cargo.lock
+index c86da95..92d9e75 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -27,22 +27,22 @@ dependencies = [
+ 
+ [[package]]
+ name = "hookrys"
+-version = "0.2.0"
++version = "0.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "260c0ac2c0984564860d89b98458dd745365e67a7583b971c691c5e64cf78799"
++checksum = "ff0b0fb24cf357d0c7d409174918592287def6313868b64a4668fc5591b09986"
+ dependencies = [
+  "hookrys-plan",
+  "libc",
+  "memdiver",
+  "thiserror",
+- "windows-sys 0.59.0",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+ name = "hookrys-plan"
+-version = "0.1.0"
++version = "0.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "485dd44a5f8363933e330aec7fb73144080792c0233be0624c0a80600cab6e35"
++checksum = "4c06b17e38c2b0d1f086459421bd1ae4efbf56fa21bf48171959ff93b90ba3e7"
+ dependencies = [
+  "iced-x86",
+  "thiserror",
+@@ -77,15 +77,15 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+ 
+ [[package]]
+ name = "memchr"
+-version = "2.8.3"
++version = "2.8.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
++checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+ 
+ [[package]]
+ name = "memdiver"
+-version = "0.5.0"
++version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0e382b2371f7679f69f0e2812165473a92e113c69b1bf4107eed44cc95db75fa"
++checksum = "82271a3a24e4cb0af80ede8b570966a4c64f7fffafbe1588be7197ee12f362ca"
+ dependencies = [
+  "memdiver-core",
+  "memdiver-image",
+@@ -94,7 +94,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-call"
+-version = "0.5.2"
++version = "0.6.0"
+ dependencies = [
+  "memdiver",
+  "memdiver-call-sys",
+@@ -102,11 +102,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-call-sys"
+-version = "0.5.2"
++version = "0.6.0"
+ dependencies = [
+  "libc",
+  "memdiver",
+- "windows-sys 0.59.0",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+@@ -117,14 +117,14 @@ dependencies = [
+  "libc",
+  "memdiver",
+  "memdiver-call",
+- "windows-sys 0.59.0",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+ name = "memdiver-core"
+-version = "0.5.0"
++version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1117cccef582180a8c918be730df7e2591acacf3d831653b374147ee50604716"
++checksum = "a1423fc32ebe6f43dd27b4b0df12d6088bd95c5fbf1948556abe9966aeaa1d74"
+ dependencies = [
+  "bytemuck",
+  "goblin",
+@@ -136,16 +136,16 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-image"
+-version = "0.5.0"
++version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7ae4ceb64171aa65639633044d717730511445311ca65d2fdc98ccf78b1ccb02"
++checksum = "f313f324b5638c8f5b156ca34544c4e1ff58f04ccb592a1f4f3ef5beeb4a7bb3"
+ dependencies = [
+  "thiserror",
+ ]
+ 
+ [[package]]
+ name = "memdiver-inject"
+-version = "0.5.0"
++version = "0.6.0"
+ dependencies = [
+  "memdiver",
+  "memdiver-call",
+@@ -155,10 +155,10 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-inject-sys"
+-version = "0.5.0"
++version = "0.6.0"
+ dependencies = [
+  "memdiver",
+- "windows-sys 0.59.0",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+@@ -174,25 +174,25 @@ dependencies = [
+ 
+ [[package]]
+ name = "memdiver-local"
+-version = "0.5.0"
++version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ae04d1fdf5e8a4435333d6a635aecabb8216266a7e16cef569903a1d3db21a6b"
++checksum = "0ced19e6d3985112170e46869d0146c0ff121259e8d8d692e94e5eef20be2bb7"
+ dependencies = [
+  "bytemuck",
+  "memdiver-core",
+  "memdiver-sys",
+- "windows-sys 0.61.2",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+ name = "memdiver-sys"
+-version = "0.5.0"
++version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8b278873253146662ca24bd65d230df4358fab64c4c72d2bb0c8bc6156c7f9d1"
++checksum = "b3a6ce2cd01870e03c2ab7ee30a4b67ff736efd172f029314a996a707ea1f096"
+ dependencies = [
+  "bitflags",
+  "libc",
+- "windows-sys 0.61.2",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+@@ -241,9 +241,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "syn"
+-version = "3.0.9"
++version = "3.0.10"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b"
++checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+@@ -278,88 +278,15 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+ 
+ [[package]]
+ name = "windows-link"
+-version = "0.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+-
+-[[package]]
+-name = "windows-sys"
+-version = "0.59.0"
++version = "0.101.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
+-dependencies = [
+- "windows-targets",
+-]
++checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+ 
+ [[package]]
+ name = "windows-sys"
+-version = "0.61.2"
++version = "0.101.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
++checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+ dependencies = [
+  "windows-link",
+ ]
+-
+-[[package]]
+-name = "windows-targets"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
+-dependencies = [
+- "windows_aarch64_gnullvm",
+- "windows_aarch64_msvc",
+- "windows_i686_gnu",
+- "windows_i686_gnullvm",
+- "windows_i686_msvc",
+- "windows_x86_64_gnu",
+- "windows_x86_64_gnullvm",
+- "windows_x86_64_msvc",
+-]
+-
+-[[package]]
+-name = "windows_aarch64_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
+-
+-[[package]]
+-name = "windows_aarch64_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+-
+-[[package]]
+-name = "windows_i686_gnu"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
+-
+-[[package]]
+-name = "windows_i686_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+-
+-[[package]]
+-name = "windows_i686_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+-
+-[[package]]
+-name = "windows_x86_64_gnu"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+-
+-[[package]]
+-name = "windows_x86_64_gnullvm"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
+-
+-[[package]]
+-name = "windows_x86_64_msvc"
+-version = "0.52.6"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+diff --git a/Cargo.toml b/Cargo.toml
+index c3942d8..96e1c6d 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,7 +10,7 @@ members = [
+ resolver = "3"
+ 
+ [workspace.package]
+-version = "0.5.0"
++version = "0.6.0"
+ edition = "2024"
+ rust-version = "1.92"
+ license = "MIT OR Apache-2.0"
+@@ -22,11 +22,11 @@ categories = ["os", "api-bindings", "development-tools::debugging"]
+ 
+ [workspace.dependencies]
+ libc = "0.2"
+-memdiver = "0.5"
+-memdiver-image = "0.5"
+-memdiver-call = { version = "0.5.2", path = "memdiver-call" }
+-memdiver-call-sys = { version = "0.5.2", path = "memdiver-call-sys" }
+-windows-sys = { version = "0.59", default-features = false }
++memdiver = "0.6"
++memdiver-image = "0.6"
++memdiver-call = { version = "0.6.0", path = "memdiver-call" }
++memdiver-call-sys = { version = "0.6.0", path = "memdiver-call-sys" }
++windows-sys = { version = "0.101", default-features = false }
+ 
+ [workspace.lints.rust]
+ missing_docs = "deny"
+diff --git a/README.md b/README.md
+index 7234208..3999939 100644
+--- a/README.md
++++ b/README.md
+@@ -6,7 +6,7 @@ local process on Linux `x86_64` and Windows `x86_64`/`x86`, in a 32- or 64-bit
+ Windows PE hosted by Wine, or in the calling process itself.
+ 
+ This repository is **not** a member of the `memdiver` workspace. It depends on
+-the published `memdiver = "0.5"` facade only and does not modify, fork, vendor,
++the published `memdiver = "0.6"` facade only and does not modify, fork, vendor,
+ or patch `memdiver`.
+ 
+ ## Layout
+diff --git a/STATUS.md b/STATUS.md
+index f767c71..23e90f0 100644
+--- a/STATUS.md
++++ b/STATUS.md
+@@ -1,9 +1,9 @@
+ # Extraction status
+ 
+-- Previous pushed commit: `f21e52d`
+-  (`call: add float and double arguments and return values for 0.5.1`).
+-- Previous review task: `call-float-args`.
+-- Current task: `call-structs-variadic` (DL-016) adds structs passed and returned by value and variadic functions to every path (native Linux, Windows `x86` and `x86_64`, Wine 32- and 64-bit, in-process) as the additive 0.5.2 release of `memdiver-call` and `memdiver-call-sys`. The inject crates stay 0.5.0. 0.5.2 is not published: the owner publishes (DL-016 item 9). Owner follow-up (DL-013 item 6) is still open: the CI MSRV job pins Rust 1.85 and needs 1.92.
++- Previous pushed commit: `0c1a0bf`
++  (`call: add structs by value and variadic functions for 0.5.2`).
++- Previous review task: `call-structs-variadic`.
++- Current task: `call-release-0-6-0` (DL-017) moves the workspace to the published `memdiver` 0.6.0, `memdiver-image` 0.6.0, `windows-sys` 0.101.0, and `hookrys` 0.3.0, folds the unpublished 0.5.2 structs-by-value and variadic release into 0.6.0, and releases all four crates (`memdiver-call-sys`, `memdiver-call`, `memdiver-inject-sys`, `memdiver-inject`) as 0.6.0 with MSRV 1.92 unchanged. Publishing follows the approved, pushed commit under the owner authorization in DL-017 item 5. Owner follow-up (DL-013 item 6) is still open: the CI MSRV job pins Rust 1.85 and needs 1.92.
+ - Completed phases: I0 (`inj-i0-setup`), I0b (`inj-i0b-memdiver-04`),
+   I1 (`inj-i1-design`), I2 (`inj-i2-mapping-core`),
+   I3 (`inj-i3-windows-mechanism`), I4 (`inj-i4-tests`),
+@@ -13,7 +13,7 @@
+   fixtures; every commit requires a blocking extraction review
+   (`extraction-review-gate`) with a budget of at most 5 reviews per commit
+   (DL-011; the reviewer is told `Review N of 5`), no written-evidence layer and a
+-  reviewer that reports only concrete defects (DL-012); nothing is published by agents except the 0.5.0 cascade the owner authorized in DL-013 item 5 and the 0.5.1 call crates in DL-014 item 7 (0.5.2 is the owner's to publish, DL-016) — the owner publishes in
++  reviewer that reports only concrete defects (DL-012); nothing is published by agents except the 0.5.0 cascade the owner authorized in DL-013 item 5, the 0.5.1 call crates in DL-014 item 7, and the 0.6.0 cascade in DL-017 item 5 (0.5.2 was never published and ships inside 0.6.0) — the owner publishes in
+   the order memdiver 0.4 (done) -> memdiver-call 0.4 -> memdiver-inject 0.4
+   (see `docs/extraction/DECISION_LOG.md` DL-002); injection tests only
+   against fixture processes started by the tests. DL-003: closed by DL-014
+diff --git a/docs/extraction/DECISION_LOG.md b/docs/extraction/DECISION_LOG.md
+index 72ca6f8..c9ad422 100644
+--- a/docs/extraction/DECISION_LOG.md
++++ b/docs/extraction/DECISION_LOG.md
+@@ -311,3 +311,12 @@ and `AGENTS.md`.
+ 7. Verification: unit tests cover the classification, every placement above and the refusals; the end-to-end fixture adds a five-struct call that touches every class, a register-exhaustion spill, struct returns of 8 (`RAX`/`EDX:EAX`, and two floats in `XMM0` on SysV), 12, 16 (`XMM0` + `RAX` on SysV) and 40 bytes, an `x86` `stdcall` call with a struct argument and a hidden pointer, and a variadic `sprintf` with doubles from the target's C library, on every path. Wine proves the mechanism; it does not prove MSVC-built callees, which the refusals in item 5 are for.
+ 8. Not covered: `long double`, SIMD vector types and structs containing them, structs over 128 bytes, and C++ classes that are not trivially copyable (passed by reference in practice). A 64-bit call keeps the thread's `x87` stack as before.
+ 9. Publishing: not authorized. DL-014 item 7 and DL-015 item 7 covered 0.5.1 only; the owner publishes 0.5.2 (AGENTS.md).
++
++## DL-017 — memdiver 0.6 / windows-sys 0.101 / hookrys 0.3 upgrade and the 0.6.0 releases (task `call-release-0-6-0`)
++
++1. `memdiver` 0.6.0 (`memdiver`, `memdiver-image`, etc., using `windows-sys` 0.101 and keeping MSRV 1.92) and `hookrys` 0.3.0 (`hookrys-plan` 0.2.0, `hookrys` 0.3.0) were published to crates.io on 2026-12-09. The owner chose a cascade release so no process links two `memdiver` or `windows-sys` copies: `memdiver` 0.6.0, `hookrys` 0.3.0, then this workspace.
++2. All four published crates (`memdiver-call-sys`, `memdiver-call`, `memdiver-inject-sys`, `memdiver-inject`) align on `[workspace.package] version = "0.6.0"` with `memdiver = "0.6"`, `memdiver-image = "0.6"`, and `windows-sys = "0.101"`; `memdiver-call` and `memdiver-call-sys` return to `version.workspace = true`. Because the 0.5.2 structs-by-value and variadic release (DL-016, commit `0c1a0bf`) was never published to crates.io, its additions ship in `memdiver-call` and `memdiver-call-sys` 0.6.0 and its changelog entries are folded into `0.6.0`. No `[patch]` is committed, and `Cargo.lock` resolves single copies of `memdiver 0.6.0`, `memdiver-image 0.6.0`, `windows-sys 0.101.0`, `hookrys-plan 0.2.0`, and `hookrys 0.3.0`.
++3. No library source changes were needed for `memdiver` 0.6 or `windows-sys` 0.101, and the MSRV remains Rust 1.92. `memdiver-call-tests` upgrades its optional `hookrys` dependency from `"0.2"` to `"0.3"` and its optional `windows-sys` to `"0.101"`, and explicitly declares `"Win32_System_Kernel"` (needed by `AddVectoredExceptionHandler` and `EXCEPTION_POINTERS` in `memdiver-call-wine-exc-fixture`) instead of relying on transitive unification through `memdiver`.
++4. Verification covers `just ci`, `just wine-test`, all three opt-in Wine suites (`memdiver-call-tests` `wine32` and `wine64`, `memdiver-inject-tests` `wine32`), per-crate `cargo check -p <crate> --all-targets` on `x86_64-pc-windows-gnu` and `i686-pc-windows-gnu` for all four published crates, `cargo +1.92.0 check --workspace --all-targets` on Linux and both Windows targets, `cargo package --list` for all four crates, and `cargo publish --workspace --dry-run`.
++5. Publishing: DL-002 and `AGENTS.md` say the owner publishes. For this 0.6.0 cascade the owner explicitly authorized the agent on 2026-12-09 to commit, push `main`, and publish all four `0.6.0` crates in dependency order (`memdiver-call-sys`, `memdiver-call`, `memdiver-inject-sys`, `memdiver-inject`) after the approved commit. The authorization covers this release only; DL-002's standing rule is unchanged.
++6. Owner follow-up: DL-013 item 6 (moving `.github/workflows/ci.yml`'s MSRV job from Rust 1.85 to 1.92) remains open with the owner.
+diff --git a/memdiver-call-sys/CHANGELOG.md b/memdiver-call-sys/CHANGELOG.md
+index c2fabb6..7572c14 100644
+--- a/memdiver-call-sys/CHANGELOG.md
++++ b/memdiver-call-sys/CHANGELOG.md
+@@ -4,7 +4,11 @@ All notable changes to `memdiver-call-sys` are documented here. The format
+ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
+ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
+-## [0.5.2] - 2026-12-07
++## [0.6.0] - 2026-12-09
++
++The previously unpublished 0.5.2 structs-by-value and variadic changes ship in
++this release alongside the `memdiver` 0.6 and `windows-sys` 0.101 dependency
++upgrades.
+ 
+ ### Added
+ 
+@@ -17,7 +21,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+   call_prototype`, which write a struct return into a caller buffer. The 0.5.1
+   entry points (`call_typed`, `Attached::call_typed`, `wine::Attached::call`)
+   delegate to them with an empty prototype; `Signature` and `wine::CallSpec`
+-  are unchanged, so `memdiver-call` 0.5.1 builds against this release.
++  are unchanged.
+ - `check_prototype` and `Convention`: check a request against `x86`,
+   Microsoft x64 or SysV AMD64 placement without touching a process.
+ - `local::LocalFunction::with_struct_arguments`, `with_struct_return`,
+@@ -32,6 +36,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
+ ### Changed
+ 
++- Upgrade `memdiver` from 0.5 to 0.6.0 and `windows-sys` from 0.59 to 0.101.0.
++  Public signatures carry `memdiver` types (`&Process` parameters), so
++  consumers must also move to `memdiver` 0.6. No source changes were needed
++  for the upgrade; the MSRV remains Rust 1.92.
+ - The SysV backends (native Linux and the local thunk) load `XMM0`-`XMM7`
+   and push any number of stack eightbytes, as struct arguments need.
+ - The local `x86` and SysV thunk frames are reordered so their stack images
+diff --git a/memdiver-call-sys/Cargo.toml b/memdiver-call-sys/Cargo.toml
+index e6037bc..38398c2 100644
+--- a/memdiver-call-sys/Cargo.toml
++++ b/memdiver-call-sys/Cargo.toml
+@@ -1,7 +1,6 @@
+ [package]
+ name = "memdiver-call-sys"
+-# Released on its own: the workspace version is that of the inject crates.
+-version = "0.5.2"
++version.workspace = true
+ edition.workspace = true
+ rust-version.workspace = true
+ license.workspace = true
+diff --git a/memdiver-call-tests/Cargo.toml b/memdiver-call-tests/Cargo.toml
+index cdf21ed..b66d153 100644
+--- a/memdiver-call-tests/Cargo.toml
++++ b/memdiver-call-tests/Cargo.toml
+@@ -27,10 +27,11 @@ libc.workspace = true
+ # for the Windows targets under the wine32-tests feature; these stay out of the
+ # host and default Windows builds.
+ [target.'cfg(windows)'.dependencies]
+-hookrys = { version = "0.2", optional = true }
+-windows-sys = { version = "0.59", optional = true, features = [
++hookrys = { version = "0.3", optional = true }
++windows-sys = { version = "0.101", optional = true, features = [
+     "Win32_Foundation",
+     "Win32_System_Diagnostics_Debug",
++    "Win32_System_Kernel",
+     "Win32_System_Memory",
+     "Win32_System_Threading",
+ ] }
+diff --git a/memdiver-call/CHANGELOG.md b/memdiver-call/CHANGELOG.md
+index 34fe6b1..353186b 100644
+--- a/memdiver-call/CHANGELOG.md
++++ b/memdiver-call/CHANGELOG.md
+@@ -4,7 +4,10 @@ All notable changes to `memdiver-call` are documented here. The format follows
+ [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+ [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
+-## [0.5.2] - 2026-12-07
++## [0.6.0] - 2026-12-09
++
++The previously unpublished 0.5.2 structs-by-value and variadic changes ship in
++this release alongside the `memdiver` 0.6 dependency upgrade.
+ 
+ ### Added
+ 
+@@ -36,6 +39,10 @@ All notable changes to `memdiver-call` are documented here. The format follows
+ 
+ ### Changed
+ 
++- Upgrade the public `memdiver` dependency from 0.5 to 0.6.0. `memdiver-call`
++  re-exports `memdiver::Address` and `memdiver::Process`, so downstream crates
++  must also move to `memdiver` 0.6. No source changes were needed for the
++  upgrade; the MSRV remains Rust 1.92.
+ - On `x86`, what MSVC and MinGW place differently is refused before the
+   call: struct arguments to `fastcall`, a struct `thiscall` `this`, struct
+   returns from `thiscall` and `fastcall`, a returned struct holding a single
+@@ -46,7 +53,7 @@ All notable changes to `memdiver-call` are documented here. The format follows
+ - A native Linux call and a SysV in-process call load all eight vector
+   argument registers (`XMM0`-`XMM7`), which struct arguments can need.
+ - `with_float_return` and `with_struct_return` replace each other.
+-- Requires `memdiver-call-sys` 0.5.2.
++- Requires `memdiver-call-sys` 0.6.0.
+ 
+ ## [0.5.1] - 2026-12-07
+ 
+diff --git a/memdiver-call/Cargo.toml b/memdiver-call/Cargo.toml
+index b04b306..b05720c 100644
+--- a/memdiver-call/Cargo.toml
++++ b/memdiver-call/Cargo.toml
+@@ -1,7 +1,6 @@
+ [package]
+ name = "memdiver-call"
+-# Released on its own: the workspace version is that of the inject crates.
+-version = "0.5.2"
++version.workspace = true
+ edition.workspace = true
+ rust-version.workspace = true
+ license.workspace = true
+diff --git a/memdiver-call/README.md b/memdiver-call/README.md
+index b19e2ce..c875779 100644
+--- a/memdiver-call/README.md
++++ b/memdiver-call/README.md
+@@ -604,7 +604,7 @@ Rust 1.92 (edition 2024). Licensed under MIT OR Apache-2.0.
+ 
+ ## Version
+ 
+-This source is `memdiver-call` 0.5.2 and `memdiver-call-sys` 0.5.2. The
++This source is `memdiver-call` 0.6.0 and `memdiver-call-sys` 0.6.0. The
+ crates are on crates.io:
+ 
+ * https://crates.io/crates/memdiver-call
+diff --git a/memdiver-inject-sys/CHANGELOG.md b/memdiver-inject-sys/CHANGELOG.md
+index ff37b0b..3ecef2a 100644
+--- a/memdiver-inject-sys/CHANGELOG.md
++++ b/memdiver-inject-sys/CHANGELOG.md
+@@ -4,6 +4,14 @@ All notable changes to `memdiver-inject-sys` are documented here. The
+ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.6.0] - 2026-12-09
++
++### Changed
++
++- Upgrade `memdiver` from 0.5 to 0.6.0 and `windows-sys` from 0.59 to 0.101.0.
++  Consumers must also move to `memdiver` 0.6. No source changes were needed;
++  the public API and MSRV (Rust 1.92) are unchanged.
++
+ ## [0.5.0] - 2026-12-06
+ 
+ ### Changed
+diff --git a/memdiver-inject-tests/Cargo.toml b/memdiver-inject-tests/Cargo.toml
+index 163d894..b956d12 100644
+--- a/memdiver-inject-tests/Cargo.toml
++++ b/memdiver-inject-tests/Cargo.toml
+@@ -14,9 +14,9 @@ wine32-tests = []
+ 
+ [dependencies]
+ memdiver.workspace = true
+-memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.6.0" }
+ memdiver-image.workspace = true
+-memdiver-inject = { path = "../memdiver-inject", version = "0.5.0" }
++memdiver-inject = { path = "../memdiver-inject", version = "0.6.0" }
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+ libc.workspace = true
+diff --git a/memdiver-inject/CHANGELOG.md b/memdiver-inject/CHANGELOG.md
+index 5169ce5..e1cd4b7 100644
+--- a/memdiver-inject/CHANGELOG.md
++++ b/memdiver-inject/CHANGELOG.md
+@@ -4,6 +4,15 @@ All notable changes to `memdiver-inject` are documented here. The format
+ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
+ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
++## [0.6.0] - 2026-12-09
++
++### Changed
++
++- Upgrade the `memdiver` and `memdiver-image` dependencies from 0.5 to 0.6.0,
++  and `memdiver-call` and `memdiver-inject-sys` to 0.6.0. Consumers must also
++  move to `memdiver` 0.6. No source changes were needed; the public API and
++  MSRV (Rust 1.92) are unchanged.
++
+ ## [0.5.0] - 2026-12-06
+ 
+ ### Changed
+diff --git a/memdiver-inject/Cargo.toml b/memdiver-inject/Cargo.toml
+index b2b1199..84cab8d 100644
+--- a/memdiver-inject/Cargo.toml
++++ b/memdiver-inject/Cargo.toml
+@@ -16,8 +16,8 @@ path = "src/lib.rs"
+ 
+ [dependencies]
+ memdiver.workspace = true
+-memdiver-call = { path = "../memdiver-call", version = "0.5.0" }
+-memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.5.0" }
++memdiver-call = { path = "../memdiver-call", version = "0.6.0" }
++memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.6.0" }
+ memdiver-image.workspace = true
+ 
+ [lints]
+### END DIFF

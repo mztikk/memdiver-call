@@ -6,7 +6,7 @@ local process on Linux `x86_64` and Windows `x86_64`/`x86`, in a 32- or 64-bit
 Windows PE hosted by Wine, or in the calling process itself.
 
 This repository is **not** a member of the `memdiver` workspace. It depends on
-the published `memdiver = "0.5"` facade only and does not modify, fork, vendor,
+the published `memdiver = "0.6"` facade only and does not modify, fork, vendor,
 or patch `memdiver`.
 
 ## Layout

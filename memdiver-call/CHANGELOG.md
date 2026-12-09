@@ -4,7 +4,10 @@ All notable changes to `memdiver-call` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.2] - 2026-12-07
+## [0.6.0] - 2026-12-09
+
+The previously unpublished 0.5.2 structs-by-value and variadic changes ship in
+this release alongside the `memdiver` 0.6 dependency upgrade.
 
 ### Added
 
@@ -36,6 +39,10 @@ All notable changes to `memdiver-call` are documented here. The format follows
 
 ### Changed
 
+- Upgrade the public `memdiver` dependency from 0.5 to 0.6.0. `memdiver-call`
+  re-exports `memdiver::Address` and `memdiver::Process`, so downstream crates
+  must also move to `memdiver` 0.6. No source changes were needed for the
+  upgrade; the MSRV remains Rust 1.92.
 - On `x86`, what MSVC and MinGW place differently is refused before the
   call: struct arguments to `fastcall`, a struct `thiscall` `this`, struct
   returns from `thiscall` and `fastcall`, a returned struct holding a single
@@ -46,7 +53,7 @@ All notable changes to `memdiver-call` are documented here. The format follows
 - A native Linux call and a SysV in-process call load all eight vector
   argument registers (`XMM0`-`XMM7`), which struct arguments can need.
 - `with_float_return` and `with_struct_return` replace each other.
-- Requires `memdiver-call-sys` 0.5.2.
+- Requires `memdiver-call-sys` 0.6.0.
 
 ## [0.5.1] - 2026-12-07
 
