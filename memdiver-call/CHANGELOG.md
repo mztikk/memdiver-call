@@ -4,6 +4,16 @@ All notable changes to `memdiver-call` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-14
+
+### Changed
+
+- Raise the `memdiver` dependency floor from 0.6.0 to 0.6.1, whose
+  `memdiver-core` uses `wide` 1.8 for masked pattern matching and UTF-16
+  terminator searches. No source changes were needed; the public API and the
+  MSRV (Rust 1.92) are unchanged.
+- Requires `memdiver-call-sys` 0.6.1.
+
 ## [0.6.0] - 2026-12-09
 
 The previously unpublished 0.5.2 structs-by-value and variadic changes ship in

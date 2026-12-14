@@ -4,6 +4,13 @@ All notable changes to `memdiver-inject-sys` are documented here. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-14
+
+### Changed
+
+- Raise the `memdiver` dependency floor from 0.6.0 to 0.6.1. No source changes
+  were needed; the public API and the MSRV (Rust 1.92) are unchanged.
+
 ## [0.6.0] - 2026-12-09
 
 ### Changed
