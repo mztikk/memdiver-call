@@ -153,6 +153,7 @@ dependencies = [
  "memdiver-call",
  "memdiver-image",
  "memdiver-inject-sys",
+ "wide",
 ]
 
 [[package]]

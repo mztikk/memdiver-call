@@ -10,6 +10,7 @@
 use std::fmt;
 
 use memdiver_image::{DataDirectory, Machine, PeImage, Section};
+use wide::u8x16;
 
 /// Import table directory.
 pub(crate) const DIRECTORY_IMPORT: usize = 1;
@@ -661,15 +662,26 @@ fn write_u64(bytes: &mut [u8], offset: usize, value: u64) -> Result<(), MappingE
     Ok(())
 }
 
+fn first_nul(bytes: &[u8]) -> Option<usize> {
+    let (blocks, rest) = bytes.as_chunks::<16>();
+    for (index, &block) in blocks.iter().enumerate() {
+        let mask = u8x16::from_array(block).simd_eq(u8x16::ZERO).to_bitmask();
+        if mask != 0 {
+            // The lowest set bit marks the first NUL in this block.
+            return Some(index * 16 + mask.trailing_zeros() as usize);
+        }
+    }
+    rest.iter()
+        .position(|&byte| byte == 0)
+        .map(|offset| blocks.len() * 16 + offset)
+}
+
 fn string_at(bytes: &[u8], rva: u32) -> Result<&str, MappingError> {
     let start = usize::try_from(rva).map_err(|_| MappingError::new("string RVA overflow"))?;
     let tail = bytes
         .get(start..)
         .ok_or_else(|| MappingError::new("string is outside the image"))?;
-    let length = tail
-        .iter()
-        .position(|byte| *byte == 0)
-        .ok_or_else(|| MappingError::new("unterminated image string"))?;
+    let length = first_nul(tail).ok_or_else(|| MappingError::new("unterminated image string"))?;
     std::str::from_utf8(&tail[..length]).map_err(|_| MappingError::new("image string is not UTF-8"))
 }
 
@@ -678,6 +690,43 @@ fn string_at(bytes: &[u8], rva: u32) -> Result<&str, MappingError> {
 mod tests {
     use super::*;
     use crate::test_image::{self, ImageSpec};
+
+    #[test]
+    fn first_nul_matches_scalar_search_across_blocks_and_tails() {
+        for start in 0..16 {
+            for len in 0..=48 {
+                let mut data = [0u8; 64];
+                let bytes = &mut data[start..start + len];
+                bytes.fill(0xff);
+                assert_eq!(first_nul(bytes), None);
+                for index in 0..len {
+                    bytes[index] = 0;
+                    assert_eq!(first_nul(bytes), bytes.iter().position(|&b| b == 0));
+                    bytes[index] = 0xff;
+                }
+            }
+        }
+        assert_eq!(first_nul(b"abc\0def\0ghijklmn\0"), Some(3));
+    }
+
+    #[test]
+    fn string_at_checks_bounds_and_only_decodes_before_the_first_nul() {
+        let bytes = b"\xff0123456789abcd\xc3\xa9\0\xff\0";
+        assert_eq!(string_at(bytes, 1).unwrap(), "0123456789abcdé");
+        assert_eq!(string_at(bytes, 17).unwrap(), "");
+        assert_eq!(
+            string_at(bytes, 0).unwrap_err().message(),
+            "image string is not UTF-8"
+        );
+        assert_eq!(
+            string_at(&bytes[..17], 1).unwrap_err().message(),
+            "unterminated image string"
+        );
+        assert_eq!(
+            string_at(bytes, u32::MAX).unwrap_err().message(),
+            "string is outside the image"
+        );
+    }
 
     fn dll_file() -> Vec<u8> {
         ImageSpec {

@@ -1,28 +1,40 @@
 # SIMD candidates after the memdiver 0.6.1 upgrade
 
-Start with the byte search in [`string_at`](../memdiver-inject/src/mapping.rs).
-Measure the whole parser before adding a direct dependency. The other loops
-tested below have simpler alternatives or inconsistent gains.
+[`string_at`](../memdiver-inject/src/mapping.rs) now uses `wide::u8x16`
+to find the first NUL in a DLL or symbol name. The lowest set bit in the
+first matching block identifies the terminator. A scalar search handles
+the last 0–15 bytes. UTF-8 validation still covers only the bytes before
+the terminator.
 
 `memdiver-core` 0.6.1 already uses `wide` 1.8 for masked pattern matching
 (`u8x64`) and UTF-16 terminator searches (`u16x16`). `memdiver-image` uses
-`memchr` for byte terminators. Cargo resolves one copy of `wide` 1.8.0.
-Using it directly would require declaring it in the consuming crate.
+`memchr` for byte terminators. Cargo resolves one copy of `wide` 1.8.0
+for both `memdiver-core` and `memdiver-inject`.
 
-## What to benchmark next
+## Import parser measurements
 
-1. **First NUL in a byte slice.** `string_at` searches the remaining bytes
-   for each DLL or symbol name. Compare 16 bytes at a time with zero using
-   `wide::u8x16`. The first set bit of a nonzero equality mask gives the
-   earliest match. Search the final partial chunk scalarly. Compare against
-   `memchr` on both short names and long unterminated inputs. Keep the
-   existing bounds, missing-terminator and UTF-8 errors. Test offsets around
-   15/16 and 31/32, multiple NULs and invalid UTF-8 before and after the NUL.
-2. **Native path normalization.** [`normalize_wide`](../memdiver-inject-sys/src/trampoline.rs)
+The full `import_plan` call took about 9–11% less time with `wide` on two
+valid synthetic inputs. `memchr` was fastest on a long unterminated string.
+Times below are nanoseconds per call, including UTF-8 validation, allocation
+and dropping the result. The image was built once before timing.
+
+| Synthetic PE32 input | Scalar | `wide` | `memchr` |
+| --- | ---: | ---: | ---: |
+| `test_image::with_imports()` | 91.3 | 81.3 | 87.3 |
+| 16 named entries, 8–33 bytes each | 736.8 | 674.0 | 730.3 |
+| No NUL in the final 253,614 bytes | 48,195 | 4,643 | 1,826 |
+
+Each figure is the median of three runs of nine batches, taking the median
+within each run. Batch sizes were 200,000, 25,000 and 250 calls respectively.
+The host and compiler were the same as for the isolated searches below.
+
+## Other candidates
+
+1. **Native path normalization.** [`normalize_wide`](../memdiver-inject-sys/src/trampoline.rs)
    replaces slashes, strips a prefix and lowercases ASCII. A single pass
    after recognizing the prefix beat explicit `u16x16` masks. Check mixed
    slash forms of the prefix and preserve non-ASCII units and lone surrogates.
-3. **UTF-16 NUL validation.** [Path validation](../memdiver-inject/src/flow.rs)
+2. **UTF-16 NUL validation.** [Path validation](../memdiver-inject/src/flow.rs)
    uses `contains(&0)`. A `u16x16` zero comparison helped at some lengths
    but lost at others. Keep the standard library version unless a profile
    shows a material cost on real paths.
@@ -31,14 +43,14 @@ The call crates have little contiguous work per call. They accept at most
 six arguments, and [struct packing](../memdiver-call-sys/src/structs.rs)
 handles four or eight bytes per word. Leave these loops alone.
 
-## Local measurements
+## Isolated search and normalization measurements
 
 These are synthetic microbenchmarks on an i7-13700K, Linux x86-64,
 `rustc 1.100.1 -O` with default CPU features. Times are median nanoseconds
 per operation across seven runs on warm data. They exclude process I/O
 and do not predict end-to-end speedups.
 
-| Operation | Current | `wide` | Other baseline |
+| Operation | Original | `wide` | Other baseline |
 | --- | ---: | ---: | ---: |
 | First NUL, mixed 5–36 byte names | 10.55 | 1.15 | 2.10 (`memchr`) |
 | First NUL at byte 512 | 107.4 | 9.6 | 4.5 (`memchr`) |

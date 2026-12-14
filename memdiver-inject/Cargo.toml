@@ -19,6 +19,7 @@ memdiver.workspace = true
 memdiver-call = { path = "../memdiver-call", version = "0.6.0" }
 memdiver-inject-sys = { path = "../memdiver-inject-sys", version = "0.6.0" }
 memdiver-image.workspace = true
+wide = "1.8"
 
 [lints]
 workspace = true
