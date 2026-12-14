@@ -5,9 +5,10 @@ An independent implementation of remote function calls on top of
 local process on Linux `x86_64` and Windows `x86_64`/`x86`, in a 32- or 64-bit
 Windows PE hosted by Wine, or in the calling process itself.
 
-This repository is **not** a member of the `memdiver` workspace. It depends on
-the published `memdiver = "0.6"` facade only and does not modify, fork, vendor,
-or patch `memdiver`.
+This workspace uses the published `memdiver = "0.6.1"` facade and
+`memdiver-image = "0.6.1"` for PE parsing. See the [SIMD
+assessment](docs/simd.md) for what the upgrade covers and where local
+benchmarks suggest further work.
 
 ## Layout
 

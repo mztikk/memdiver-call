@@ -22,8 +22,8 @@ categories = ["os", "api-bindings", "development-tools::debugging"]
 
 [workspace.dependencies]
 libc = "0.2"
-memdiver = "0.6"
-memdiver-image = "0.6"
+memdiver = "0.6.1"
+memdiver-image = "0.6.1"
 memdiver-call = { version = "0.6.0", path = "memdiver-call" }
 memdiver-call-sys = { version = "0.6.0", path = "memdiver-call-sys" }
 windows-sys = { version = "0.101", default-features = false }

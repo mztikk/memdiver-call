@@ -83,9 +83,9 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memdiver"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82271a3a24e4cb0af80ede8b570966a4c64f7fffafbe1588be7197ee12f362ca"
+checksum = "9cf64fc3376ce6163e7259eea182e5b7304b6c366647103fdd835377139f90ca"
 dependencies = [
  "memdiver-core",
  "memdiver-image",
@@ -122,9 +122,9 @@ dependencies = [
 
 [[package]]
 name = "memdiver-core"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1423fc32ebe6f43dd27b4b0df12d6088bd95c5fbf1948556abe9966aeaa1d74"
+checksum = "8e43b60839668aebe0c842cbaf3f4fa41100dbf136be6e8b5b9fdec8d79017a9"
 dependencies = [
  "bytemuck",
  "goblin",
@@ -132,14 +132,16 @@ dependencies = [
  "memdiver-image",
  "memdiver-sys",
  "thiserror",
+ "wide",
 ]
 
 [[package]]
 name = "memdiver-image"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f313f324b5638c8f5b156ca34544c4e1ff58f04ccb592a1f4f3ef5beeb4a7bb3"
+checksum = "24df18da3f5910ad13b8488a5434278c3ce48c805ffd39a9efda610bd98ba0ca"
 dependencies = [
+ "memchr",
  "thiserror",
 ]
 
@@ -174,9 +176,9 @@ dependencies = [
 
 [[package]]
 name = "memdiver-local"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ced19e6d3985112170e46869d0146c0ff121259e8d8d692e94e5eef20be2bb7"
+checksum = "d970c7495b2396820da97c1e1a1ddccc7768a336f06dd70703b99acd93c534f2"
 dependencies = [
  "bytemuck",
  "memdiver-core",
@@ -186,12 +188,13 @@ dependencies = [
 
 [[package]]
 name = "memdiver-sys"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3a6ce2cd01870e03c2ab7ee30a4b67ff736efd172f029314a996a707ea1f096"
+checksum = "b73094c60281f74fcca314f39c4b1ae9a818a3f91d2f458f95bf37bc74b8dcd8"
 dependencies = [
  "bitflags",
  "libc",
+ "memchr",
  "windows-sys",
 ]
 
@@ -275,6 +278,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "wide"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbd369bff78f02972ae98b7c4f78e737b626266f55d779fb1e40e91babb72a09"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "windows-link"
